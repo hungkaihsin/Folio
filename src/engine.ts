@@ -176,7 +176,7 @@ export class PDFEngine {
           fonts[line.id] = font;
         }
         line.text += c;
-        if (collectGlyphs && c.trim()) {
+        if (collectGlyphs) {
           const [x1, y1, x2, y2, x3, y3, x4, y4] = quad;
           glyphs[line.id].push({
             char: c,
@@ -276,11 +276,13 @@ export class PDFEngine {
       line.rect[3] + 0.5,
     ];
     const expected = glyphs.flatMap((chars, id) =>
-      id === line.id ? [] : chars.filter((g) => overlaps(g.bounds, region)),
+      id === line.id
+        ? []
+        : chars.filter((g) => g.char.trim() && overlaps(g.bounds, region)),
     );
     const remaining = this.lines(page, true).glyphs
       .flat()
-      .filter((g) => overlaps(g.bounds, region));
+      .filter((g) => g.char.trim() && overlaps(g.bounds, region));
     if (expected.length !== remaining.length)
       throw new Error(unsafeReplacement);
     for (const { char, origin } of expected) {
