@@ -7,3 +7,8 @@
 ## Windows publisher verification
 
 The Windows installer remains unsigned until a trusted publisher signing identity is configured. Windows can show an unverified publisher warning or block it under security policy. A signed build requires a trusted signing certificate or signing service. [Microsoft signing guidance](https://learn.microsoft.com/en-us/windows/apps/develop/smart-app-control/code-signing-for-smart-app-control).
+
+
+## Verification
+
+Mac and Windows installation, app workflows, opening PDF files from the system, saving across multiple writes, and upgrades from 0.8.0 passed. Windows uninstall also passed. This release uses the exact installers checked by those jobs. [Build and installer tests](https://github.com/hungkaihsin/Folio/actions/runs/49081180843).
