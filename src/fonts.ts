@@ -36,6 +36,7 @@ export class FontLibrary {
   private faces: Face[] = [];
   private byPointer = new Map<number, Face>();
   private dirty = true;
+  private changedPages = new Set<number>();
   private visibility = new Map<string, boolean>();
   private custom = new Map<
     string,
@@ -51,8 +52,11 @@ export class FontLibrary {
     private cjkSerif: m.Font,
     private programs: { font: m.Font; bytes: Uint8Array }[] = [],
   ) {}
-  invalidate() {
-    this.dirty = true;
+  invalidate(page?: number) {
+    if (page === undefined) {
+      this.dirty = true;
+      this.changedPages.clear();
+    } else if (!this.dirty) this.changedPages.add(page);
   }
   reset(doc: m.PDFDocument) {
     this.doc = doc;
@@ -60,7 +64,7 @@ export class FontLibrary {
     this.byPointer.clear();
     this.visibility.clear();
     this.browserCache.clear();
-    this.dirty = true;
+    this.invalidate();
   }
   private face(font: m.Font) {
     let f = this.byPointer.get(Number(font.pointer));
@@ -77,9 +81,13 @@ export class FontLibrary {
     return f;
   }
   private collect() {
-    if (!this.doc || !this.dirty) return;
-    this.dirty = false;
+    if (!this.doc || (!this.dirty && !this.changedPages.size)) return;
     const doc = this.doc;
+    const pages = this.dirty
+      ? Array.from({ length: doc.countPages() }, (_, index) => index)
+      : [...this.changedPages];
+    this.dirty = false;
+    this.changedPages.clear();
     // Keep maps from the original document across edits, including chars removed from a page.
     const seen = new Set(this.faces);
     const walk = (text: m.Text) =>
@@ -100,7 +108,7 @@ export class FontLibrary {
       });
     const device = new m.Device({ fillText: walk, strokeText: walk });
     try {
-      for (let i = 0; i < doc.countPages(); i++) {
+      for (const i of pages) {
         const p = doc.loadPage(i);
         try {
           p.runPageContents(device, m.Matrix.identity);
@@ -117,7 +125,7 @@ export class FontLibrary {
                 for (const key of ["FontFile2", "FontFile3", "FontFile"]) {
                   const embedded = fd.get(key);
                   if (!embedded.isStream()) continue;
-                  const bytes = embedded.readStream();
+                  let bytes: m.Buffer | undefined;
                   try {
                     const map = JSON.parse(source.get("Glyphs").asString());
                     if (!Array.isArray(map) || map.length > 100000) break;
@@ -139,6 +147,7 @@ export class FontLibrary {
                         } catch {}
                       break;
                     }
+                    bytes = embedded.readStream();
                     const font = new m.Font(name, bytes.asUint8Array()),
                       face = this.face(font);
                     for (const pair of map) {
@@ -163,7 +172,7 @@ export class FontLibrary {
                   } catch {
                     /* Unrecognized font metadata is ignored. */
                   } finally {
-                    bytes.destroy();
+                    bytes?.destroy();
                   }
                   break;
                 }

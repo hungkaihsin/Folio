@@ -95,6 +95,10 @@ const zh: Record<string, string> = {
     "原始 PDF 文字目前逐行編輯，尚不支援整段文字重排。",
   "This font cannot be previewed exactly while typing. Apply to see the PDF rendering.":
     "此字型無法在輸入時精確預覽。套用後可查看 PDF 實際效果。",
+  "Type on the page. Click outside or press Cmd/Ctrl+Enter to apply. Escape cancels.":
+    "直接在頁面輸入。點擊編輯框外或按 Cmd/Ctrl+Enter 套用，按 Esc 取消。",
+  "Type on the page. Click outside or press Enter to apply. Escape cancels.":
+    "直接在頁面輸入。點擊編輯框外或按 Enter 套用，按 Esc 取消。",
   "Apply or cancel the current text edit before using another tool.":
     "請先套用或取消目前的文字編輯，再使用其他工具。",
   "Choose a text size from 5 to 120 pt.": "請選擇 5 至 120 pt 的文字大小。",

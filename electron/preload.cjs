@@ -9,8 +9,33 @@ contextBridge.exposeInMainWorld("desktop", {
   nativeClipboard: (action) => ipcRenderer.invoke("clipboard:edit", action),
   writeClipboard: (content) => ipcRenderer.invoke("clipboard:write", content),
   findFont: (name) => ipcRenderer.invoke("fonts:find", name),
+  takePendingPdf: () => ipcRenderer.invoke("file:take-pending"),
+  onPendingPdf: (callback) => {
+    const handler = () => callback();
+    ipcRenderer.on("file:pending", handler);
+    return () => ipcRenderer.removeListener("file:pending", handler);
+  },
   open: (kind = "pdf") => ipcRenderer.invoke("file:open", kind),
-  save: (bytes, name) => ipcRenderer.invoke("file:save", bytes, name),
+  save: async (bytes, name) => {
+    if (!(bytes instanceof Uint8Array))
+      throw new Error("Invalid PDF save data.");
+    if (!(await ipcRenderer.invoke("file:save-begin", bytes.length, name)))
+      return null;
+    const step = 8 * 1024 * 1024;
+    try {
+      for (let offset = 0; offset < bytes.length; offset += step) {
+        const saved = await ipcRenderer.invoke(
+          "file:save-chunk",
+          bytes.slice(offset, offset + step),
+        );
+        if (saved) return saved;
+      }
+      throw new Error("The PDF save did not finish.");
+    } catch (error) {
+      await ipcRenderer.invoke("file:save-cancel").catch(() => {});
+      throw error;
+    }
+  },
   exportFile: (file) => ipcRenderer.invoke("file:export", file),
   language: (locale) => ipcRenderer.send("ui:language", locale),
   dirty: (value) => ipcRenderer.send("document:dirty", value === true),

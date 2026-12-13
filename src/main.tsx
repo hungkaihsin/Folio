@@ -127,7 +127,7 @@ function Thumb({
   onClick,
 }: {
   index: number;
-  revision: number;
+  revision: string;
   selected: boolean;
   onClick: () => void;
 }) {
@@ -199,6 +199,8 @@ function App() {
     [name, setName] = useState("Untitled.pdf"),
     [page, setPage] = useState(0),
     [revision, setRevision] = useState(0),
+    [thumbnailEpoch, setThumbnailEpoch] = useState(0),
+    [thumbnailEdits, setThumbnailEdits] = useState<Record<number, number>>({}),
     [savedPosition, setSavedPosition] = useState(0),
     [busy, setBusy] = useState(""),
     [error, setError] = useState(""),
@@ -226,6 +228,12 @@ function App() {
     line?: TextLine;
     resolve?: (v: any) => void;
   } | null>(null);
+  const [finishText, setFinishText] = useState<"apply" | "save" | null>(null);
+  const composingText = useRef(false);
+  const clickBeganWithDraft = useRef(false);
+  const operationRunning = useRef(false);
+  const takingPdf = useRef(false);
+  const [pdfRequest, setPdfRequest] = useState(0);
   const [editorHost, setEditorHost] = useState<HTMLDivElement | null>(null);
   const [editorActionsHost, setEditorActionsHost] =
     useState<HTMLDivElement | null>(null);
@@ -264,7 +272,11 @@ function App() {
     actions = useRef<Record<string, () => void>>({});
   useEffect(() => setSelectedId(null), [page]);
   useEffect(() => {
-    if (!inline) setPickingStyle(false);
+    if (!inline) {
+      setPickingStyle(false);
+      setFinishText(null);
+      composingText.current = false;
+    }
   }, [!!inline]);
   const chooseTool = (id: Tool) => {
     setTool(id);
@@ -357,7 +369,8 @@ function App() {
     setHit(0);
   }, [revision]);
   async function run(label: string, fn: () => Promise<void>) {
-    if (busy) return false;
+    if (operationRunning.current) return false;
+    operationRunning.current = true;
     setBusy(label);
     setError("");
     try {
@@ -367,6 +380,7 @@ function App() {
       report(e);
       return false;
     } finally {
+      operationRunning.current = false;
       setBusy("");
     }
   }
@@ -376,7 +390,12 @@ function App() {
       setModal({ kind: "discard", text: "", resolve }),
     );
   }
+  function resetThumbnails() {
+    setThumbnailEpoch((v) => v + 1);
+    setThumbnailEdits({});
+  }
   function loaded(d: DocumentInfo, n: string) {
+    resetThumbnails();
     clearEditingFonts();
     setDoc(d);
     setName(n);
@@ -402,6 +421,40 @@ function App() {
       }
     });
   }
+  useEffect(
+    () => window.desktop?.onPendingPdf?.(() => setPdfRequest((n) => n + 1)),
+    [],
+  );
+  useEffect(() => {
+    const desktop = window.desktop;
+    if (
+      !desktop?.takePendingPdf ||
+      takingPdf.current ||
+      busy ||
+      modal ||
+      exporting ||
+      printing ||
+      updating
+    )
+      return;
+    takingPdf.current = true;
+    let consumed = false;
+    void desktop
+      .takePendingPdf()
+      .then(async (file) => {
+        if (!file) return;
+        consumed = true;
+        await openBytes(file.bytes, file.name);
+      })
+      .catch((error) => {
+        consumed = true;
+        report(error);
+      })
+      .finally(() => {
+        takingPdf.current = false;
+        if (consumed) setPdfRequest((n) => n + 1);
+      });
+  }, [pdfRequest, busy, modal, exporting, printing, updating]);
   async function chooseOpen() {
     if (window.desktop) {
       try {
@@ -530,6 +583,15 @@ function App() {
         ].includes(e.kind)
       )
         setSelectedId(null);
+      if (
+        "page" in e &&
+        !["move", "duplicate", "delete", "blank"].includes(e.kind)
+      )
+        setThumbnailEdits((old) => ({
+          ...old,
+          [e.page]: (old[e.page] || 0) + 1,
+        }));
+      else resetThumbnails();
       setRevision((v) => v + 1);
     });
   }
@@ -537,6 +599,7 @@ function App() {
     if (!doc?.canUndo) return;
     await run("Undoing", async () => {
       const d = await engine.undo();
+      resetThumbnails();
       setDoc(d);
       setSelectedId(null);
       setPage((p) => Math.min(p, d.pages.length - 1));
@@ -547,6 +610,7 @@ function App() {
     if (!doc?.canRedo) return;
     await run("Redoing", async () => {
       const d = await engine.redo();
+      resetThumbnails();
       setDoc(d);
       setSelectedId(null);
       setPage((p) => Math.min(p, d.pages.length - 1));
@@ -557,6 +621,7 @@ function App() {
     if (!doc) return;
     await run("Saving PDF", async () => {
       const bytes = await engine.export();
+      const { position } = await engine.info();
       if (window.desktop) {
         const result = await window.desktop.save(bytes, name);
         if (!result) return;
@@ -570,7 +635,7 @@ function App() {
         a.click();
         setTimeout(() => URL.revokeObjectURL(u), 3000);
       }
-      setSavedPosition(doc.position);
+      setSavedPosition(position);
       setToast("Your edited copy has been saved.");
     });
   }
@@ -876,6 +941,10 @@ function App() {
     () =>
       window.desktop?.onAction((a) => {
         if (busy) return;
+        if (a === "save" && inline) {
+          setFinishText("save");
+          return;
+        }
         if (a === "copy" || a === "paste") {
           if (editingField(document.activeElement)) {
             void window.desktop?.nativeClipboard(a).catch(report);
@@ -912,6 +981,17 @@ function App() {
   );
   useEffect(() => {
     const key = (e: KeyboardEvent) => {
+      if (
+        !window.desktop &&
+        inline &&
+        (e.metaKey || e.ctrlKey) &&
+        e.key.toLowerCase() === "s" &&
+        !e.isComposing
+      ) {
+        e.preventDefault();
+        setFinishText("save");
+        return;
+      }
       if (
         e.target instanceof HTMLInputElement ||
         e.target instanceof HTMLTextAreaElement ||
@@ -1157,7 +1237,22 @@ function App() {
     else if (m.kind === "note")
       ok = await edit({ kind: "note", page, point: m.point!, text: m.text });
     if (ok) setModal(null);
+    return ok;
   }
+  useEffect(() => {
+    if (!finishText || !inline || busy || pickingStyle || composingText.current)
+      return;
+    if (draftDirty && fontBlocked) return;
+    setFinishText(null);
+    if (!draftDirty) {
+      setModal(null);
+      if (finishText === "save") void save();
+      return;
+    }
+    void submitModal().then((ok) => {
+      if (ok && finishText === "save") void save();
+    });
+  }, [finishText, inline, draftDirty, fontBlocked, busy, pickingStyle]);
   async function doSearch() {
     if (!doc) return;
     await run("Searching document", async () => {
@@ -1175,18 +1270,31 @@ function App() {
   return (
     <div
       className={`app ${doc ? "has-document" : ""}`}
+      onPointerDownCapture={() => {
+        clickBeganWithDraft.current = !!inline;
+      }}
+      onCompositionStartCapture={() => {
+        if (inline) composingText.current = true;
+      }}
+      onCompositionEndCapture={() => {
+        composingText.current = false;
+      }}
       onClickCapture={(e) => {
         if (
           inline &&
+          (e.detail === 0 || clickBeganWithDraft.current) &&
           !(e.target as HTMLElement).closest(
             ".inline-text-editor, .inline-text-controls, .style-picker, .zoom-controls, .language-switch, .error-banner",
           )
         ) {
           e.preventDefault();
           e.stopPropagation();
-          setToast(
-            "Apply or cancel the current text edit before using another tool.",
-          );
+          if (!composingText.current && !pickingStyle && !busy) {
+            const destination = (e.target as HTMLElement).closest(
+              "[data-save-copy]",
+            );
+            setFinishText(destination ? "save" : "apply");
+          }
         }
       }}
     >
@@ -1320,6 +1428,7 @@ function App() {
           )}
           <button
             className="button primary"
+            data-save-copy
             onClick={save}
             disabled={!doc || !!busy}
           >
@@ -1388,7 +1497,7 @@ function App() {
                     <Thumb
                       key={i}
                       index={i}
-                      revision={revision}
+                      revision={`${thumbnailEpoch}:${thumbnailEdits[i] || 0}`}
                       selected={page === i}
                       onClick={() => {
                         if (!busy) setPage(i);
@@ -1593,9 +1702,10 @@ function App() {
                         customFonts={customFonts}
                         blocked={fontBlocked}
                         busy={!!busy}
-                        onText={(text) =>
-                          setModal((m) => (m ? { ...m, text } : m))
-                        }
+                        onText={(text) => {
+                          setFinishText(null);
+                          setModal((m) => (m ? { ...m, text } : m));
+                        }}
                         onSize={setSize}
                         onColor={setColor}
                         onFont={setFontFamily}

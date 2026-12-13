@@ -41,6 +41,7 @@ export class PDFEngine {
   private serif = new m.Font("Times-Roman");
   private mono = new m.Font("Courier");
   private stateIds = [0];
+  private pageSizes: DocumentInfo["pages"] | null = null;
   private nextStateId = 1;
   private font: m.Font;
   private fontLibrary: FontLibrary;
@@ -84,6 +85,7 @@ export class PDFEngine {
     }
     this.doc?.destroy();
     this.doc = next;
+    this.pageSizes = null;
     this.fontLibrary.reset(next);
     this.stateIds = [0];
     this.nextStateId = 1;
@@ -102,18 +104,21 @@ export class PDFEngine {
   }
   info(): DocumentInfo {
     const d = this.current();
-    const pages = [];
-    for (let i = 0; i < d.countPages(); i++) {
-      const p = d.loadPage(i);
-      try {
-        const b = p.getBounds();
-        pages.push({ width: b[2] - b[0], height: b[3] - b[1] });
-      } finally {
-        p.destroy();
+    if (!this.pageSizes) {
+      const sizes: DocumentInfo["pages"] = [];
+      for (let i = 0; i < d.countPages(); i++) {
+        const p = d.loadPage(i);
+        try {
+          const b = p.getBounds();
+          sizes.push({ width: b[2] - b[0], height: b[3] - b[1] });
+        } finally {
+          p.destroy();
+        }
       }
+      this.pageSizes = sizes;
     }
     return {
-      pages,
+      pages: this.pageSizes,
       canUndo: d.canUndo(),
       canRedo: d.canRedo(),
       position: this.stateIds[d.getJournal().position] ?? 0,
@@ -230,12 +235,18 @@ export class PDFEngine {
       page.destroy();
     }
   }
-  export() {
-    // Garbage collection renumbers objects: run it on a clone to preserve the live undo journal.
-    const snapshot = this.current().saveToBuffer("");
-    let clone: m.PDFDocument | null = null;
+  private openSnapshot(source: m.PDFDocument) {
+    const snapshot = source.saveToBuffer("");
     try {
-      clone = m.Document.openDocument(snapshot, "application/pdf").asPDF()!;
+      return m.Document.openDocument(snapshot, "application/pdf").asPDF()!;
+    } finally {
+      snapshot.destroy();
+    }
+  }
+  export() {
+    // Garbage collection renumbers objects, so compact a separate copy.
+    const clone = this.openSnapshot(this.current());
+    try {
       const out = clone.saveToBuffer("garbage=4,compress");
       try {
         return out.asUint8Array().slice();
@@ -243,8 +254,7 @@ export class PDFEngine {
         out.destroy();
       }
     } finally {
-      clone?.destroy();
-      snapshot.destroy();
+      clone.destroy();
     }
   }
   exportFile(options: ExportOptions, name = "document.pdf"): ExportedFile {
@@ -461,11 +471,13 @@ export class PDFEngine {
   }
   undo() {
     this.current().undo();
+    this.pageSizes = null;
     this.fontLibrary.invalidate();
     return this.info();
   }
   redo() {
     this.current().redo();
+    this.pageSizes = null;
     this.fontLibrary.invalidate();
     return this.info();
   }
@@ -558,13 +570,22 @@ export class PDFEngine {
     }
   }
   textBackdrop(query: FontQuery, scale: number): Uint8Array {
-    const copy = m.Document.openDocument(
-      this.export(),
-      "application/pdf",
-    ).asPDF()!;
-    copy.disableJS();
-    const p = copy.loadPage(query.page) as m.PDFPage;
+    const source = this.current();
+    const original = this.page(query.page);
+    let widgets: boolean;
     try {
+      widgets = original.getWidgets().length > 0;
+    } finally {
+      original.destroy();
+    }
+    // Normal pages need only their own resources. Form pages retain the full
+    // field hierarchy and appearance via a snapshot without garbage collection.
+    const copy = widgets ? this.openSnapshot(source) : new m.PDFDocument();
+    let p: m.PDFPage | undefined;
+    try {
+      if (!widgets) this.copyPage(-1, source, query.page, copy);
+      copy.disableJS();
+      p = copy.loadPage(widgets ? query.page : 0) as m.PDFPage;
       if (query.objectId) deleteObject(copy, p, query.objectId);
       else if (query.line !== undefined) {
         const line = this.lines(p).lines[query.line];
@@ -599,7 +620,7 @@ export class PDFEngine {
         pix.destroy();
       }
     } finally {
-      p.destroy();
+      p?.destroy();
       copy.destroy();
     }
   }
@@ -1237,7 +1258,22 @@ export class PDFEngine {
       if (p && ["highlight", "rectangle", "ink", "note"].includes(e.kind))
         this.focusObjectId = `annotation:${p.getAnnotations().length - 1}`;
       d.endOperation();
-      this.fontLibrary.invalidate();
+      if (
+        e.kind === "merge" ||
+        ["move", "duplicate", "delete", "blank"].includes(e.kind)
+      )
+        this.fontLibrary.invalidate();
+      else if (
+        "page" in e &&
+        ["text", "replace", "objectText", "objectPaste"].includes(e.kind)
+      )
+        this.fontLibrary.invalidate(e.page);
+      if (
+        ["rotate", "move", "duplicate", "delete", "blank", "merge"].includes(
+          e.kind,
+        )
+      )
+        this.pageSizes = null;
       const position = d.getJournal().position;
       this.stateIds.splice(position);
       this.stateIds[position] = this.nextStateId++;

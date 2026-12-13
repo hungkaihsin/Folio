@@ -192,6 +192,13 @@ try {
       "Published 0.8.0 -> current Mac installer upgrade passed; Chinese language preference preserved.",
     );
   }
+  const types = await exec("/usr/libexec/PlistBuddy", [
+    "-c",
+    "Print :CFBundleDocumentTypes",
+    plist,
+  ]);
+  assert.match(types.stdout, /pdf/i);
+  await run(process.execPath, ["tests/file-open-desktop.mjs", binary]);
   await run(process.execPath, ["tests/desktop.mjs", binary]);
   await run(process.execPath, ["tests/clipboard-desktop.mjs", binary]);
   await run(process.execPath, ["tests/print-updates-desktop.mjs", binary]);

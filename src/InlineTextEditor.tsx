@@ -350,8 +350,8 @@ export function InlineTextEditor({
             <p id="inline-help" className="inspector-copy">
               {tr(
                 multiline
-                  ? "Type directly on the page. Cmd/Ctrl+Enter applies; Escape cancels."
-                  : "Type directly on the page. Enter applies; Escape cancels.",
+                  ? "Type on the page. Click outside or press Cmd/Ctrl+Enter to apply. Escape cancels."
+                  : "Type on the page. Click outside or press Enter to apply. Escape cancels.",
               )}
             </p>
             {(draft.line || draft.object?.sourceFont) && (

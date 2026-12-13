@@ -101,6 +101,7 @@ try {
   await run(setup, ["/S"]); // updating the same release must keep one usable installation
   await fs.access(exe);
   // The actual worker/fonts/WASM/native dialogs are exercised by both workflows.
+  await run(process.execPath, ["tests/file-open-desktop.mjs", exe]);
   await run(process.execPath, ["tests/desktop.mjs", exe]);
   await run(process.execPath, ["tests/clipboard-desktop.mjs", exe]);
   await run(process.execPath, ["tests/print-updates-desktop.mjs", exe]);

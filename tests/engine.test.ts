@@ -363,3 +363,49 @@ test("duplicate and merge retain native annotations as independent copies", () =
   target.edit({ kind: "merge", bytes: e.export() });
   assert.equal(target.render(1, 0.2).annotations[0].contents, "Source comment");
 });
+
+test("many inline previews and edits save and reopen while preserving undo history", () => {
+  const source = new m.PDFDocument();
+  const serif = new m.Font("Times-Roman");
+  const resources = { Font: { F: source.addSimpleFont(serif) } };
+  for (let page = 0; page < 24; page++) {
+    source.insertPage(
+      -1,
+      source.addPage(
+        [0, 0, 500, 700],
+        0,
+        resources,
+        "BT /F 18 Tf 50 600 Td (Original text line) Tj ET",
+      ),
+    );
+  }
+  const initial = source.saveToBuffer("");
+  try {
+    const engine = new PDFEngine();
+    engine.open(initial.asUint8Array());
+    for (let page = 0; page < 24; page++) {
+      const query = {
+        page,
+        line: 0,
+        text: `Edited page ${page + 1}`,
+        font: "original",
+      };
+      assert.ok(engine.textBackdrop(query, 0.25).length > 0);
+      engine.edit({ kind: "replace", ...query });
+    }
+    const bytes = engine.export();
+    const reopened = new PDFEngine();
+    reopened.open(bytes);
+    assert.equal(reopened.info().pages.length, 24);
+    for (let page = 0; page < 24; page++)
+      assert.equal(reopened.extract(page).trim(), `Edited page ${page + 1}`);
+    engine.undo();
+    assert.equal(engine.extract(23).trim(), "Original text line");
+    engine.redo();
+    assert.equal(engine.extract(23).trim(), "Edited page 24");
+  } finally {
+    initial.destroy();
+    serif.destroy();
+    source.destroy();
+  }
+});

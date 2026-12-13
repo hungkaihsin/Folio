@@ -19,6 +19,50 @@ let win,
   dirty = false;
 let uiLanguage = "en",
   rebuildMenu = () => {};
+const pendingPdfs = [];
+let createWindow;
+function queuePdf(file) {
+  if (
+    typeof file !== "string" ||
+    !path.isAbsolute(file) ||
+    path.extname(file).toLowerCase() !== ".pdf"
+  )
+    return;
+  if (!pendingPdfs.includes(file)) pendingPdfs.push(file);
+  if (app.isReady() && (!win || win.isDestroyed())) createWindow?.();
+  if (win && !win.isDestroyed()) {
+    if (win.isMinimized()) win.restore();
+    win.focus();
+    win.webContents.send("file:pending");
+  }
+}
+app.on("open-file", (event, file) => {
+  event.preventDefault();
+  queuePdf(file);
+});
+function queueArguments(args, directory) {
+  for (const candidate of args) {
+    if (
+      !candidate.startsWith("-") &&
+      path.extname(candidate).toLowerCase() === ".pdf"
+    )
+      queuePdf(path.resolve(directory, candidate));
+  }
+}
+if (app.isPackaged) {
+  if (!app.requestSingleInstanceLock()) {
+    app.quit();
+  } else {
+    queueArguments(process.argv.slice(1), process.cwd());
+    app.on("second-instance", (_event, args, directory) => {
+      queueArguments(args.slice(1), directory);
+      if (win && !win.isDestroyed()) {
+        if (win.isMinimized()) win.restore();
+        win.focus();
+      }
+    });
+  }
+}
 const nativeStrings = {
   File: "檔案",
   Edit: "編輯",
@@ -112,8 +156,11 @@ ipcMain.handle("file:open", async (event, kind) => {
     ],
   });
   if (selected.canceled) return null;
-  const file = selected.filePaths[0],
-    stat = await fs.stat(file);
+  return readDocument(selected.filePaths[0], kind);
+});
+async function readDocument(file, kind) {
+  const stat = await fs.stat(file);
+  if (!stat.isFile()) throw new Error("Choose a regular file.");
   if (kind === "font" && stat.size > 40 * 1024 * 1024)
     throw new Error("Choose a font smaller than 40 MB.");
   if (stat.size > 250 * 1024 * 1024)
@@ -125,6 +172,11 @@ ipcMain.handle("file:open", async (event, kind) => {
     await source(file);
   }
   return { bytes: new Uint8Array(bytes), name: path.basename(file) };
+}
+ipcMain.handle("file:take-pending", (event) => {
+  valid(event);
+  const file = pendingPdfs.shift();
+  return file ? readDocument(file, "pdf") : null;
 });
 async function saveFile(
   event,
@@ -144,10 +196,10 @@ async function saveFile(
   if (
     !Object.hasOwn(types, extension) ||
     !(bytes instanceof Uint8Array) ||
-    bytes.length > 250 * 1024 * 1024
+    bytes.length === 0
   )
     throw new Error("Invalid export data.");
-  const buf = Buffer.from(bytes),
+  const buf = Buffer.from(bytes.buffer, bytes.byteOffset, bytes.byteLength),
     validType =
       extension === "pdf"
         ? buf.subarray(0, 1024).includes(Buffer.from("%PDF-"))
@@ -163,41 +215,145 @@ async function saveFile(
   if (!validType) throw new Error("Invalid export data.");
   if (extension === "txt")
     new TextDecoder("utf-8", { fatal: true }).decode(bytes);
+  const target = await chooseDestination(
+    name,
+    extension,
+    types[extension],
+    exporting,
+  );
+  if (!target) return null;
+  try {
+    await fs.writeFile(target.tmp, buf, { flag: "wx", flush: true });
+    await finalizeSave(target);
+  } catch (error) {
+    throw saveError(error);
+  } finally {
+    await fs.unlink(target.tmp).catch(() => {});
+  }
+  return target.file;
+}
+async function protectSource(file) {
+  try {
+    const real = await fs.realpath(file),
+      stat = await fs.stat(real);
+    if (sources.has(real) || sourceInodes.has(`${stat.dev}:${stat.ino}`))
+      throw new Error("Choose a new filename to keep the original PDF safe.");
+  } catch (error) {
+    if (error.code !== "ENOENT") throw error;
+  }
+}
+async function chooseDestination(name, extension, type, exporting) {
   const base =
     typeof name === "string"
       ? path.basename(name).replace(/\.[^.]+$/, "")
       : "document";
   const result = await dialog.showSaveDialog(win, {
     defaultPath: exporting ? `${base}.${extension}` : `${base}-edited.pdf`,
-    filters: [{ name: types[extension], extensions: [extension] }],
+    filters: [{ name: type, extensions: [extension] }],
   });
   if (result.canceled || !result.filePath) return null;
   const file = result.filePath.toLowerCase().endsWith("." + extension)
     ? result.filePath
     : result.filePath + "." + extension;
-  try {
-    const real = await fs.realpath(file),
-      s = await fs.stat(real);
-    if (sources.has(real) || sourceInodes.has(`${s.dev}:${s.ino}`))
-      throw new Error("Choose a new filename to keep the original PDF safe.");
-  } catch (e) {
-    if (e.code !== "ENOENT") throw e;
-  }
-  const tmp = path.join(
-    path.dirname(file),
-    `.folio-${require("node:crypto").randomUUID()}.tmp`,
-  );
-  try {
-    await fs.writeFile(tmp, bytes, { flag: "wx" });
-    await fs.rename(tmp, file);
-  } finally {
-    await fs.unlink(tmp).catch(() => {});
-  }
-  return file;
+  await protectSource(file);
+  return {
+    file,
+    tmp: path.join(
+      path.dirname(file),
+      `.folio-${require("node:crypto").randomUUID()}.tmp`,
+    ),
+  };
 }
-ipcMain.handle("file:save", (event, bytes, name) =>
-  saveFile(event, bytes, name),
-);
+function saveError(error) {
+  if (error.code === "ENOSPC")
+    return new Error(
+      "The destination is out of space. Save to a drive with more free space.",
+    );
+  if (["EACCES", "EPERM", "EBUSY", "EROFS"].includes(error.code))
+    return new Error(
+      "Unable to write the file. Close it in other apps or choose a writable folder and a new filename.",
+    );
+  return error;
+}
+async function finalizeSave(target) {
+  await protectSource(target.file);
+  await fs.rename(target.tmp, target.file);
+}
+
+const saveChunkSize = 8 * 1024 * 1024;
+let pendingSave;
+async function cleanSave(job) {
+  await job.handle?.close().catch(() => {});
+  if (job.target) await fs.unlink(job.target.tmp).catch(() => {});
+}
+ipcMain.handle("file:save-begin", async (event, length, name) => {
+  valid(event);
+  if (!Number.isInteger(length) || length < 5 || length > 1024 * 1024 * 1024)
+    throw new Error("Save copy supports PDF files up to 1 GB.");
+  if (pendingSave) throw new Error("A save is already in progress.");
+  const job = { owner: event.sender, length, written: 0, writing: true };
+  pendingSave = job;
+  try {
+    job.target = await chooseDestination(name, "pdf", "PDF document", false);
+    if (!job.target || event.sender.isDestroyed()) {
+      pendingSave = undefined;
+      return false;
+    }
+    job.handle = await fs.open(job.target.tmp, "wx");
+    if (job.owner.isDestroyed()) {
+      await cleanSave(job);
+      pendingSave = undefined;
+      return false;
+    }
+    job.writing = false;
+    return true;
+  } catch (error) {
+    await cleanSave(job);
+    pendingSave = undefined;
+    throw saveError(error);
+  }
+});
+ipcMain.handle("file:save-chunk", async (event, bytes) => {
+  valid(event);
+  const job = pendingSave;
+  if (!job || job.owner !== event.sender || job.writing || !job.handle)
+    throw new Error("No save is ready.");
+  if (
+    !(bytes instanceof Uint8Array) ||
+    !bytes.length ||
+    bytes.length > saveChunkSize ||
+    job.written + bytes.length > job.length
+  )
+    throw new Error("Invalid PDF save chunk.");
+  const buf = Buffer.from(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+  if (!job.written && !buf.subarray(0, 1024).includes(Buffer.from("%PDF-")))
+    throw new Error("This file is not a PDF.");
+  job.writing = true;
+  try {
+    await job.handle.writeFile(buf);
+    job.written += buf.length;
+    if (job.owner.isDestroyed()) throw new Error("Save canceled.");
+    if (job.written !== job.length) return null;
+    await job.handle.sync();
+    await job.handle.close();
+    await finalizeSave(job.target);
+    pendingSave = undefined;
+    return job.target.file;
+  } catch (error) {
+    await cleanSave(job);
+    pendingSave = undefined;
+    throw saveError(error);
+  } finally {
+    job.writing = false;
+  }
+});
+ipcMain.handle("file:save-cancel", async (event) => {
+  valid(event);
+  const job = pendingSave;
+  if (job?.owner !== event.sender || job.writing) return;
+  pendingSave = undefined;
+  await cleanSave(job);
+});
 ipcMain.handle("file:export", (event, file) => {
   if (
     !file ||
@@ -264,7 +420,7 @@ app.whenReady().then(() => {
         !details.url.startsWith("blob:"),
     }),
   );
-  const create = () => {
+  createWindow = () => {
     win = new BrowserWindow({
       width: 1440,
       height: 940,
@@ -296,6 +452,18 @@ app.whenReady().then(() => {
         }) !== 1
       )
         e.preventDefault();
+    });
+    const contents = win.webContents;
+    contents.once("destroyed", () => {
+      const job = pendingSave;
+      if (job?.owner === contents && !job.writing) {
+        pendingSave = undefined;
+        void cleanSave(job);
+      }
+    });
+    win.on("closed", () => {
+      win = undefined;
+      dirty = false;
     });
     win.loadURL("folio://app/index.html");
   };
@@ -402,11 +570,11 @@ app.whenReady().then(() => {
   };
   rebuildMenu();
 
-  create();
+  createWindow();
   app.on("activate", () => {
     if (BrowserWindow.getAllWindows().length === 0) {
       dirty = false;
-      create();
+      createWindow();
     }
   });
 });

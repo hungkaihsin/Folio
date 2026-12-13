@@ -38,7 +38,7 @@ async function open(page: any, bytes: Uint8Array) {
   await expect(page.locator(".selectable-line").first()).toBeVisible();
 }
 
-test("existing text edits in place, cancels without mutation, retains drafts and applies color with Enter", async ({
+test("existing text edits in place, cancels without mutation and commits text and color on click-away", async ({
   page,
 }) => {
   await open(page, fixture());
@@ -64,16 +64,11 @@ test("existing text edits in place, cancels without mutation, retains drafts and
     .filter({ hasText: "Original phrase" })
     .dblclick();
   await input.fill("Revised phrase");
-  await page
-    .getByRole("button", { name: "Add text", exact: true })
-    .click({ force: true })
-    .catch(() => {});
-  await expect(input).toHaveValue("Revised phrase");
   await page.getByLabel("Text color", { exact: true }).fill("#aa2255");
   await expect(
     page.getByRole("button", { name: "Apply change" }),
   ).toBeEnabled();
-  await input.press("Enter");
+  await page.locator(".sheet").click({ position: { x: 220, y: 295 } });
   await expect(page.locator(".inline-text-input")).toHaveCount(0);
   const wait = page.waitForEvent("download");
   await page.getByRole("button", { name: "Save copy", exact: true }).click();
@@ -195,4 +190,22 @@ test("screenshot passage uses real embedded browser glyphs while typing and PMin
   expect(check.extract(1)).toContain("的劇本");
   expect(fs.readFileSync(local!)).toEqual(source);
   await page.screenshot({ path: "work/inline-audit/applied-passage.png" });
+});
+
+test("Save copy commits the active draft even before font feedback settles", async ({
+  page,
+}) => {
+  await open(page, fixture());
+  await page
+    .locator(".selectable-line")
+    .filter({ hasText: "Original phrase" })
+    .dblclick();
+  await page.getByLabel("Replacement text").fill("Saved directly");
+  const download = page.waitForEvent("download");
+  await page.getByRole("button", { name: "Save copy", exact: true }).click();
+  const saved = await (await download).path();
+  const check = new PDFEngine(sans, serif);
+  check.open(fs.readFileSync(saved!));
+  expect(check.extract(0)).toContain("Saved directly");
+  expect(check.extract(0)).toContain("Keep this neighbor.");
 });

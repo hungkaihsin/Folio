@@ -41,7 +41,12 @@ self.onmessage = ({ data }) => {
         engine,
         data.args,
       );
-      self.postMessage({ id: data.id, result });
+      if (method === "export")
+        self.postMessage(
+          { id: data.id, result },
+          { transfer: [(result as Uint8Array).buffer] },
+        );
+      else self.postMessage({ id: data.id, result });
     } catch (error) {
       self.postMessage({
         id: data.id,

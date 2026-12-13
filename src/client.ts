@@ -78,6 +78,7 @@ export const engine = {
     call<{ key: string; name: string }[]>("loadFont", bytes, name),
   open: (b: Uint8Array, p?: string) => call<DocumentInfo>("open", b, p),
   create: () => call<DocumentInfo>("create"),
+  info: () => call<DocumentInfo>("info"),
   render: (p: number, s: number, extras = true) =>
     call<RenderedPage>("render", p, s, extras),
   edit: (e: Edit) => call<DocumentInfo>("edit", e),
@@ -105,6 +106,11 @@ declare global {
       findFont: (
         name: string,
       ) => Promise<{ name: string; face: number; bytes: Uint8Array } | null>;
+      takePendingPdf?: () => Promise<{
+        bytes: Uint8Array;
+        name: string;
+      } | null>;
+      onPendingPdf?: (callback: () => void) => () => void;
       open: (
         kind?: "pdf" | "image" | "font",
       ) => Promise<{ bytes: Uint8Array; name: string } | null>;
