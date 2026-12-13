@@ -1,6 +1,6 @@
 import * as m from "mupdf";
 import { zip } from "./zip";
-import { FontLibrary, type TextPlan } from "./fonts";
+import { FontLibrary, type DrawnFonts, type TextPlan } from "./fonts";
 import type {
   DocumentInfo,
   Edit,
@@ -750,7 +750,7 @@ export class PDFEngine {
   }
   private overlay(
     page: m.PDFPage,
-    draw: (dev: m.Device) => void,
+    draw: (dev: m.Device) => void | DrawnFonts,
     managed?: Partial<ManagedData> & { kind: "text" | "image" },
     fontPlan?: TextPlan,
     drawingBounds?: Rect,
@@ -762,20 +762,22 @@ export class PDFEngine {
     let overlay: m.PDFDocument | null = null;
     try {
       const dev = writer.beginPage(drawingBounds || bounds);
+      let drawn: void | DrawnFonts;
       try {
-        draw(dev);
+        drawn = draw(dev);
       } finally {
         writer.endPage();
       }
       writer.close();
       overlay = m.Document.openDocument(buffer, "application/pdf").asPDF()!;
       const op = overlay.loadPage(0);
-      if (fontPlan)
-        this.fontLibrary.repairResources(
-          overlay,
-          op.getObject().getInheritable("Resources"),
-          fontPlan,
-        );
+      const written = drawn
+        ? this.fontLibrary.repairResources(
+            overlay,
+            op.getObject().getInheritable("Resources"),
+            drawn,
+          )
+        : undefined;
       try {
         const graft = d.newGraftMap();
         try {
@@ -829,8 +831,8 @@ export class PDFEngine {
             const record = d.newDictionary();
             record.put("Stream", stream);
             record.put("Name", d.newName(name));
-            if (fontPlan)
-              this.fontLibrary.persist(d, record, fontPlan, resources);
+            if (fontPlan && written)
+              this.fontLibrary.persist(d, record, fontPlan, resources, written);
             store(data, record, d);
             let list = po.get("FolioObjects");
             if (!list.isArray()) {

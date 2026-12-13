@@ -16,6 +16,45 @@ const engine = () => {
   e.create();
   return e;
 };
+
+test("edited text keeps spaces and digits when two writer resources share a BaseFont name", () => {
+  const cjk = new m.Font("Test CJK", sans);
+  const latin = new m.Font("Helvetica");
+  const library = new FontLibrary(latin, latin, latin, cjk, cjk);
+  const heading = library.plan("附件", undefined, "cjk");
+  const number = library.plan(" 123", undefined, "sans");
+  const plan = { ...heading, glyphs: [...heading.glyphs, ...number.glyphs] };
+  const buffer = new m.Buffer();
+  const writer = new m.DocumentWriter(buffer, "pdf", "");
+  const device = writer.beginPage([0, 0, 240, 200]);
+  const drawn = library.draw(device, plan, "附件 123", 25, 55, 14, [0, 0, 0]);
+  writer.endPage();
+  writer.close();
+  const pdf = m.Document.openDocument(buffer, "application/pdf").asPDF()!;
+  const page = pdf.loadPage(0);
+  try {
+    const resources = page.getObject().getInheritable("Resources");
+    const fonts = resources.get("Font");
+    fonts.get("F1").put("BaseFont", fonts.get("F0", "BaseFont"));
+    library.repairResources(pdf, resources, drawn);
+    const saved = pdf.saveToBuffer("");
+    try {
+      const engine = new PDFEngine();
+      engine.open(saved.asUint8Array());
+      assert.equal(engine.extract(0).trim(), "附件 123");
+    } finally {
+      saved.destroy();
+    }
+  } finally {
+    page.destroy();
+    pdf.destroy();
+    writer.destroy();
+    buffer.destroy();
+    latin.destroy();
+    cjk.destroy();
+  }
+});
+
 function brokenCMap() {
   const normal = new m.Font("AuditMingSubset", serif),
     bytes = new Uint8Array(serif),

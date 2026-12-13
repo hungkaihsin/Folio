@@ -31,6 +31,8 @@ export interface TextPlan {
   sources: Face[];
   width: (text: string, size: number) => number;
 }
+export type DrawnFonts = Map<Face, Map<string, number>>;
+
 export class FontLibrary {
   private doc: m.PDFDocument | null = null;
   private faces: Face[] = [];
@@ -540,38 +542,44 @@ export class FontLibrary {
     const cmap = `/CIDInit /ProcSet findresource begin\n12 dict begin\nbegincmap\n/CIDSystemInfo << /Registry (Adobe) /Ordering (UCS) /Supplement 0 >> def\n/CMapName /FolioUnicode def\n/CMapType 2 def\n1 begincodespacerange\n<0000> <FFFF>\nendcodespacerange\n${blocks.join("\n")}\nendcmap\nCMapName currentdict /CMap defineresource pop\nend\nend`;
     font.put("ToUnicode", doc.addStream(cmap, {}));
   }
-  repairResources(doc: m.PDFDocument, resources: m.PDFObject, plan: TextPlan) {
-    resources.get("Font").forEach((font) => {
-      const name = font.get("BaseFont").asName();
-      let selected = plan.sources.filter((f) => f.name === name);
-      if (!selected.length)
-        selected = plan.sources.filter(
-          (f) => familyName(f.name) === familyName(name),
-        );
-      if (!selected.length) return;
-      const pairs = new Map<string, number>();
-      for (const f of selected)
-        for (const [char, gid] of f.glyphs) pairs.set(char, gid);
-      for (const g of plan.glyphs)
-        if (selected.includes(g.face)) pairs.set(g.char, g.gid);
-      if (pairs.size) this.repairUnicode(doc, font, pairs);
-    });
+  repairResources(doc: m.PDFDocument, resources: m.PDFObject, drawn: DrawnFonts) {
+    const written = new Map<Face, string>();
+    const maps = new Map<
+      number,
+      { font: m.PDFObject; pairs: Map<string, number> }
+    >();
+    let index = 0;
+    // MuPDF's PDF device assigns F0, F1, … in first-use order. Different
+    // source faces can be written with the same BaseFont name or font object.
+    for (const [face, glyphs] of drawn) {
+      const name = `F${index++}`;
+      const font = resources.get("Font", name);
+      if (font.isNull()) throw new Error("Could not map the edited text's fonts.");
+      written.set(face, name);
+      let entry = maps.get(font.asIndirect());
+      if (!entry) {
+        entry = { font, pairs: new Map() };
+        maps.set(font.asIndirect(), entry);
+      }
+      for (const [char, gid] of glyphs) entry.pairs.set(char, gid);
+    }
+    for (const { font, pairs } of maps.values())
+      this.repairUnicode(doc, font, pairs);
+    return written;
   }
   persist(
     doc: m.PDFDocument,
     record: m.PDFObject,
     plan: TextPlan,
     resources: m.PDFObject,
+    written: Map<Face, string>,
   ) {
     const sources = doc.newArray(),
       spare = new m.PDFDocument();
     try {
       for (const face of plan.sources) {
-        let font: m.PDFObject | undefined;
-        resources.get("Font").forEach((candidate) => {
-          if (candidate.get("BaseFont").asName() === face.name)
-            font = candidate;
-        });
+        const name = written.get(face);
+        let font = name ? resources.get("Font", name) : undefined;
         // addFont caches PDF object numbers and cannot safely be used in a live
         // undo journal. Reuse the drawn font, or graft an anchor from a temp doc.
         if (!font) {
@@ -604,13 +612,19 @@ export class FontLibrary {
   ) {
     const glyphs = new Map(plan.glyphs.map((g) => [g.char, g]));
     const object = new m.Text();
-    let index = 0;
+    const drawn: DrawnFonts = new Map();
     try {
       for (const [lineIndex, line] of text.split("\n").entries()) {
         let cursor = x;
         for (const char of line) {
           const glyph = glyphs.get(char === "\t" ? " " : char);
           if (!glyph) continue;
+          let pairs = drawn.get(glyph.face);
+          if (!pairs) {
+            pairs = new Map();
+            drawn.set(glyph.face, pairs);
+          }
+          pairs.set(glyph.char, glyph.gid);
           object.showGlyph(
             glyph.face.font,
             [size, 0, 0, -size, cursor, y + lineIndex * size * 1.35],
@@ -627,6 +641,7 @@ export class FontLibrary {
         color,
         1,
       );
+      return drawn;
     } finally {
       object.destroy();
     }
