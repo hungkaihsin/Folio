@@ -26,6 +26,7 @@ import {
   displayed,
   store,
   contentCommand,
+  contentStreams,
   moveObject,
   rotateObject,
   transformManaged,
@@ -34,6 +35,19 @@ import {
 } from "./objects";
 import { copyManaged, pasteManaged } from "./objectClipboard";
 import { makePrintPdf } from "./printPdf";
+
+interface TextGlyph {
+  char: string;
+  origin: Point;
+  bounds: Rect;
+}
+
+const unsafeReplacement =
+  "This PDF line could not be replaced without affecting nearby text.";
+
+function overlaps(a: Rect, b: Rect) {
+  return a[0] < b[2] && a[2] > b[0] && a[1] < b[3] && a[3] > b[1];
+}
 
 export class PDFEngine {
   private doc: m.PDFDocument | null = null;
@@ -132,10 +146,11 @@ export class PDFEngine {
       throw new Error("Invalid page.");
     return d.loadPage(index);
   }
-  private lines(page: m.PDFPage) {
+  private lines(page: m.PDFPage, collectGlyphs = false) {
     const s = page.toStructuredText("");
     const lines: TextLine[] = [];
     const fonts: m.Font[] = [];
+    const glyphs: TextGlyph[][] = [];
     let line: TextLine;
     s.walk({
       beginLine: (rect, _mode, dir) => {
@@ -150,8 +165,9 @@ export class PDFEngine {
           horizontal: Math.abs(dir[0] - 1) < 0.01 && Math.abs(dir[1]) < 0.01,
         };
         lines.push(line);
+        if (collectGlyphs) glyphs.push([]);
       },
-      onChar: (c, origin, font, size, _quad, color) => {
+      onChar: (c, origin, font, size, quad, color) => {
         if (!line.text) {
           line.origin = origin;
           line.font = font.getName();
@@ -160,10 +176,123 @@ export class PDFEngine {
           fonts[line.id] = font;
         }
         line.text += c;
+        if (collectGlyphs && c.trim()) {
+          const [x1, y1, x2, y2, x3, y3, x4, y4] = quad;
+          glyphs[line.id].push({
+            char: c,
+            origin,
+            bounds: [
+              Math.min(x1, x2, x3, x4),
+              Math.min(y1, y2, y3, y4),
+              Math.max(x1, x2, x3, x4),
+              Math.max(y1, y2, y3, y4),
+            ],
+          });
+        }
       },
     });
     s.destroy();
-    return { lines, fonts };
+    return { lines, fonts, glyphs };
+  }
+  private removeLine(
+    doc: m.PDFDocument,
+    page: m.PDFPage,
+    line: TextLine,
+    glyphs: TextGlyph[][],
+  ) {
+    const quads: m.Quad[] = [];
+    for (const { bounds } of glyphs[line.id]) {
+      const [left, top, right, bottom] = bounds;
+      const dx = (right - left) / 4,
+        dy = (bottom - top) / 4;
+      // A line can contain smaller or shifted glyphs. Use the inside of
+      // each character box instead of a strip at the first glyph's baseline.
+      quads.push([
+        left + dx,
+        top + dy,
+        right - dx,
+        top + dy,
+        left + dx,
+        bottom - dy,
+        right - dx,
+        bottom - dy,
+      ]);
+    }
+    if (!quads.length) throw new Error(unsafeReplacement);
+    const po = page.getObject();
+    const oldForms = po.getInheritable("Resources").get("XObject");
+    const managed = new Map(
+      entries(page).map(({ record }) => [
+        record.get("Stream").asIndirect(),
+        record.get("Name").asName(),
+      ]),
+    );
+    const retained = new Map<string, m.PDFObject>();
+    const overlays: m.PDFObject[] = [];
+    if (managed.size) {
+      const base = doc.newArray();
+      for (const stream of contentStreams(page)) {
+        const name = managed.get(stream.asIndirect());
+        if (name) {
+          retained.set(name, oldForms.get(name));
+          overlays.push(stream);
+        } else base.push(stream);
+      }
+      // MuPDF rewrites Contents and renames Form resources during redaction.
+      // Keep editable overlays outside that rewrite so their references stay live.
+      po.put("Contents", base);
+    }
+    const a = page.createAnnotation("Redact");
+    try {
+      a.setRect(line.rect);
+      a.setQuadPoints(quads);
+      a.update();
+      a.applyRedaction(0, 0, 0, 0);
+    } finally {
+      a.destroy();
+    }
+    if (overlays.length) {
+      const resources = po.getInheritable("Resources");
+      let forms = resources.get("XObject");
+      if (forms.isNull()) {
+        forms = doc.newDictionary();
+        resources.put("XObject", forms);
+      }
+      for (const [name, form] of retained) forms.put(name, form);
+      const joined = doc.newArray();
+      joined.push(doc.addStream("q", {}));
+      for (const stream of contentStreams(page)) joined.push(stream);
+      joined.push(doc.addStream("Q", {}));
+      for (const stream of overlays) joined.push(stream);
+      po.put("Contents", joined);
+    }
+
+    // Catch glyphs left behind and collateral removals before adding any text.
+    // Spacing can be synthesized by extraction, so compare visible characters.
+    const region: Rect = [
+      line.rect[0] - 0.5,
+      line.rect[1] - 0.5,
+      line.rect[2] + 0.5,
+      line.rect[3] + 0.5,
+    ];
+    const expected = glyphs.flatMap((chars, id) =>
+      id === line.id ? [] : chars.filter((g) => overlaps(g.bounds, region)),
+    );
+    const remaining = this.lines(page, true).glyphs
+      .flat()
+      .filter((g) => overlaps(g.bounds, region));
+    if (expected.length !== remaining.length)
+      throw new Error(unsafeReplacement);
+    for (const { char, origin } of expected) {
+      const index = remaining.findIndex(
+        (g) =>
+          g.char === char &&
+          Math.abs(g.origin[0] - origin[0]) < 0.15 &&
+          Math.abs(g.origin[1] - origin[1]) < 0.15,
+      );
+      if (index === -1) throw new Error(unsafeReplacement);
+      remaining.splice(index, 1);
+    }
   }
   render(index: number, scale: number, extras = true): RenderedPage {
     const page = this.page(index);
@@ -588,17 +717,10 @@ export class PDFEngine {
       p = copy.loadPage(widgets ? query.page : 0) as m.PDFPage;
       if (query.objectId) deleteObject(copy, p, query.objectId);
       else if (query.line !== undefined) {
-        const line = this.lines(p).lines[query.line];
+        const { lines, glyphs } = this.lines(p, true);
+        const line = lines[query.line];
         if (!line) throw new Error("Select the line again.");
-        const a = p.createAnnotation("Redact");
-        a.setRect([
-          line.rect[0],
-          line.origin[1] - line.size * 0.55,
-          line.rect[2],
-          line.origin[1] - line.size * 0.15,
-        ]);
-        a.update();
-        a.applyRedaction(0, 0, 0, 0);
+        this.removeLine(copy, p, line, glyphs);
       }
       const bounds = p.getBounds();
       const factor = Math.min(
@@ -1020,7 +1142,7 @@ export class PDFEngine {
       } else {
         p = this.page(e.page);
         if (e.kind === "replace") {
-          const { lines, fonts } = this.lines(p),
+          const { lines, fonts, glyphs } = this.lines(p, true),
             line = lines[e.line];
           if (!line) throw new Error("Select the line again.");
           if (!line.horizontal)
@@ -1091,15 +1213,7 @@ export class PDFEngine {
               managed.data.wrapWidth,
             );
           } else {
-            const a = p.createAnnotation("Redact");
-            a.setRect([
-              line.rect[0],
-              line.origin[1] - line.size * 0.55,
-              line.rect[2],
-              line.origin[1] - line.size * 0.15,
-            ]);
-            a.update();
-            a.applyRedaction(0, 0, 0, 0);
+            this.removeLine(d, p, line, glyphs);
             if (e.text)
               this.drawText(
                 p,

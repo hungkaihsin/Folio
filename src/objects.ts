@@ -10,8 +10,19 @@ export interface ManagedData extends PageObject {
   lines?: string[];
   wrapWidth?: number;
 }
+export function contentStreams(page: m.PDFPage) {
+  const contents = page.getObject().get("Contents");
+  const streams: m.PDFObject[] = [];
+  if (contents.isArray()) contents.forEach((stream) => streams.push(stream));
+  else if (contents.isStream()) streams.push(contents);
+  return streams;
+}
+
 export function entries(page: m.PDFPage) {
   const array = page.getObject().get("FolioObjects");
+  const liveStreams = array.isArray()
+    ? new Set(contentStreams(page).map((stream) => stream.asIndirect()))
+    : new Set<number>();
   const result: { index: number; record: m.PDFObject; data: ManagedData }[] =
     [];
   array.forEach((record, index) => {
@@ -29,7 +40,8 @@ export function entries(page: m.PDFPage) {
         Array.isArray(data.contentTransform) &&
         data.contentTransform.length === 6 &&
         data.contentTransform.every(Number.isFinite) &&
-        record.get("Stream").isStream()
+        record.get("Stream").isStream() &&
+        liveStreams.has(record.get("Stream").asIndirect())
       )
         result.push({ index: Number(index), record, data });
     } catch {
@@ -310,10 +322,7 @@ export function migrateLegacyObjects(doc: m.PDFDocument) {
     const page = doc.loadPage(i);
     try {
       const po = page.getObject(),
-        old = po.get("Contents"),
-        streams: m.PDFObject[] = [];
-      if (old.isArray()) old.forEach((v) => streams.push(v));
-      else if (old.isStream()) streams.push(old);
+        streams = contentStreams(page);
       const known = new Set(
         entries(page).map((e) => e.record.get("Stream").asIndirect()),
       );

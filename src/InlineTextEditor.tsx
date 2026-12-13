@@ -198,7 +198,7 @@ export function InlineTextEditor({
           }
         })
         .catch((e) => {
-          if (active) setBackdropError(e.message);
+          if (active) setBackdropError(tr(e.message));
         });
     return () => {
       active = false;

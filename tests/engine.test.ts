@@ -409,3 +409,141 @@ test("many inline previews and edits save and reopen while preserving undo histo
     source.destroy();
   }
 });
+
+function formFixture(withAttachmentText = true) {
+  const doc = new m.PDFDocument();
+  const face = new m.Font("Helvetica");
+  const ref = doc.addSimpleFont(face);
+  const contents = [
+    "1 w 30 25 440 190 re S 30 150 m 470 150 l S 255 25 m 255 215 l S",
+    "BT /F 12 Tf 40 196 Td (Activity:) Tj ET",
+    withAttachmentText
+      ? "BT /F 12 Tf 40 169 Td (Attachments:) Tj /F 5 Tf 72 -3 Td (Program) Tj ET"
+      : "",
+    "BT /F 12 Tf 269 169 Td (Other cell) Tj ET",
+    "BT /F 12 Tf 40 126 Td (Contact:) Tj ET",
+  ].join("\n");
+  doc.insertPage(
+    -1,
+    doc.addPage([0, 0, 500, 240], 0, { Font: { F: ref } }, contents),
+  );
+  const buffer = doc.saveToBuffer("");
+  try {
+    return buffer.asUint8Array().slice();
+  } finally {
+    buffer.destroy();
+    face.destroy();
+    doc.destroy();
+  }
+}
+
+function editTarget(engine: PDFEngine, prefix: string) {
+  const line = engine
+    .render(0, 0.3)
+    .lines.find((l) => l.text.startsWith(prefix));
+  assert.ok(line, `Expected line starting with ${prefix}`);
+  return { page: 0, line: line.id, text: line.text };
+}
+
+test("inline backdrop clears every glyph in a mixed-baseline form row and keeps the table", () => {
+  const engine = new PDFEngine();
+  engine.open(formFixture());
+  const query = editTarget(engine, "Attachments:");
+  assert.equal(query.text, "Attachments: Program");
+  const expected = new PDFEngine();
+  expected.open(formFixture(false));
+  assert.deepEqual(engine.textBackdrop(query, 1), expected.render(0, 1).png);
+  assert.match(engine.extract(0), /Program/);
+  engine.edit({ kind: "replace", ...query, text: "Attachments: Received" });
+  const reopened = new PDFEngine();
+  reopened.open(engine.export());
+  assert.match(reopened.extract(0), /Attachments: Received/);
+  assert.doesNotMatch(reopened.extract(0), /Program/);
+  assert.match(reopened.extract(0), /Other cell/);
+});
+
+test("an edited form row stays independently editable after other rows are replaced and saved", () => {
+  const engine = new PDFEngine();
+  engine.open(formFixture());
+  const first = engine.edit({
+    kind: "replace",
+    ...editTarget(engine, "Attachments:"),
+    text: "Attachments: Received",
+  });
+  engine.edit({
+    kind: "replace",
+    ...editTarget(engine, "Activity:"),
+    text: "Activity: Workshop",
+  });
+  engine.edit({
+    kind: "replace",
+    ...editTarget(engine, "Contact:"),
+    text: "Contact: Coordinator",
+  });
+
+  const reopened = new PDFEngine();
+  reopened.open(engine.export());
+  const id = first.focusObjectId!;
+  assert.equal(
+    reopened.render(0, 0.3).objects.find((o) => o.id === id)?.text,
+    "Attachments: Received",
+  );
+  const before = reopened.extract(0);
+  reopened.edit({
+    kind: "objectText",
+    page: 0,
+    id,
+    text: "Attachments: Checked",
+    size: 12,
+    color: [0, 0, 0],
+  });
+  const after = reopened.extract(0);
+  assert.match(after, /Attachments: Checked/);
+  assert.doesNotMatch(after, /Received|Program/);
+  assert.match(after, /Activity: Workshop/);
+  assert.match(after, /Contact: Coordinator/);
+  reopened.undo();
+  assert.equal(reopened.extract(0), before);
+  reopened.redo();
+  const final = new PDFEngine();
+  final.open(reopened.export());
+  assert.equal(final.extract(0), after);
+});
+
+test("text from an older PDF with disconnected object metadata can be replaced in place", () => {
+  const engine = new PDFEngine();
+  engine.open(formFixture());
+  engine.edit({
+    kind: "replace",
+    ...editTarget(engine, "Activity:"),
+    text: "Activity: Workshop",
+  });
+
+  // Reproduce the old rewrite on another row, which merged the edited
+  // Activity form into the page and disconnected its managed content stream.
+  const doc = m.Document.openDocument(
+    engine.export(),
+    "application/pdf",
+  ).asPDF()!;
+  const page = doc.loadPage(0);
+  const redaction = page.createAnnotation("Redact");
+  redaction.setRect([40, 107, 90, 112]);
+  redaction.update();
+  redaction.applyRedaction(0, 0, 0, 0);
+  const buffer = doc.saveToBuffer("");
+  try {
+    engine.open(buffer.asUint8Array());
+  } finally {
+    buffer.destroy();
+    redaction.destroy();
+    page.destroy();
+    doc.destroy();
+  }
+
+  const row = editTarget(engine, "Activity:");
+  assert.ok(!engine.render(0, 0.3).lines[row.line].objectId);
+  engine.edit({ kind: "replace", ...row, text: "Activity: Meeting" });
+  assert.match(engine.extract(0), /Activity: Meeting/);
+  assert.doesNotMatch(engine.extract(0), /Workshop/);
+  assert.match(engine.extract(0), /Other cell/);
+});

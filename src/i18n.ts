@@ -118,6 +118,8 @@ const zh: Record<string, string> = {
     "替換此行，並保留字型、大小與基準線。只有希望較長的文字縮小時，才開啟符合行寬。",
   "The replacement exceeds the page width. Shorten it or enable Fit to original line.":
     "替換文字超出頁面寬度。請縮短內容或啟用符合原始行寬。",
+  "This PDF line could not be replaced without affecting nearby text.":
+    "無法安全替換這一行，因為可能影響鄰近文字。",
   "Loading font": "正在載入字型",
   "Resize text proportionally to avoid distorting its font. Change the text size or wrapping width instead.":
     "請等比例調整文字大小，避免字型變形。也可改用字體大小或文字框寬度調整。",
