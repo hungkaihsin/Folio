@@ -143,8 +143,8 @@ test("failure rolls back without removing content or adding undo history", () =>
   });
   const pos = e.info().position;
   assert.throws(
-    () => e.edit({ kind: "replace", page: 0, line: 0, text: "a\nb" }),
-    /one line/,
+    () => e.edit({ kind: "replace", page: 0, line: 0, text: "a\nb", size: 4 }),
+    /5 to 120/,
   );
   assert.equal(e.info().position, pos);
   assert.match(e.extract(0), /Keep this/);
@@ -444,6 +444,74 @@ function editTarget(engine: PDFEngine, prefix: string) {
   assert.ok(line, `Expected line starting with ${prefix}`);
   return { page: 0, line: line.id, text: line.text };
 }
+
+test("existing text moves once, accepts extra lines, and stays editable after saving", () => {
+  const engine = new PDFEngine();
+  engine.open(formFixture());
+  const original = engine.render(0, 0.3).lines.find((line) => line.text === "Activity:")!;
+  const moved = engine.edit({
+    kind: "replace",
+    page: 0,
+    line: original.id,
+    text: original.text,
+    offset: [100, 18],
+    allowSubstitution: false,
+  });
+  const atDestination = engine.render(0, 0.3).lines.filter((line) => line.text === original.text);
+  assert.equal(atDestination.length, 1);
+  assert.deepEqual(atDestination[0].origin, [original.origin[0] + 100, original.origin[1] + 18]);
+  assert.equal(atDestination[0].objectId, moved.focusObjectId);
+
+  engine.undo();
+  assert.deepEqual(engine.render(0, 0.3).lines[original.id].origin, original.origin);
+  engine.redo();
+  const next = { ...editTarget(engine, "Contact:"), text: "Contact: Coordinator\nCall after lunch" };
+  engine.edit({ kind: "replace", ...next });
+  const reopened = new PDFEngine();
+  reopened.open(engine.export());
+  assert.match(reopened.extract(0), /Contact: Coordinator\nCall after lunch/);
+  assert.match(reopened.extract(0), /Other cell/);
+  assert.equal(reopened.render(0, 0.3).objects.find((o) => o.text === next.text)?.kind, "text");
+});
+
+test("adding lines over neighboring source text leaves the PDF and history intact", () => {
+  const pdf = new m.PDFDocument();
+  const face = new m.Font("Helvetica");
+  pdf.insertPage(-1, pdf.addPage(
+    [0, 0, 300, 200], 0, { Font: { F: pdf.addSimpleFont(face) } },
+    "BT /F 14 Tf 30 160 Td (Lead row) Tj 0 -19 Td (Neighbor) Tj ET",
+  ));
+  const buffer = pdf.saveToBuffer("");
+  try {
+    const engine = new PDFEngine();
+    engine.open(buffer.asUint8Array());
+    const query = { ...editTarget(engine, "Lead row"), text: "Lead row\nAn extra line" };
+    const before = engine.info().position;
+    assert.match(engine.inspectFont(query).layoutError!, /overlap existing text/);
+    assert.throws(() => engine.edit({ kind: "replace", ...query }), /overlap existing text/);
+    assert.equal(engine.info().position, before);
+    assert.match(engine.extract(0), /Lead row\nNeighbor/);
+  } finally {
+    buffer.destroy();
+    face.destroy();
+    pdf.destroy();
+  }
+});
+
+test("Word export keeps selected pages in order with editable Unicode text and leaves history intact", () => {
+  const engine = setup();
+  assert.throws(() => engine.exportFile({ format: "docx", pages: [0] }), /no selectable text/);
+  engine.edit({ kind: "text", page: 0, point: [40, 40], size: 14, color: [0, 0, 0], text: "First page" });
+  engine.edit({ kind: "blank", page: 0 });
+  engine.edit({ kind: "text", page: 1, point: [40, 40], size: 14, color: [0, 0, 0], text: "中文 & <text>" });
+  const state = engine.info().position;
+  const exported = engine.exportFile({ format: "docx", pages: [1, 0] }, "Meeting.pdf");
+  assert.equal(exported.name, "Meeting.docx");
+  const xml = Buffer.from(exported.bytes).toString("utf8");
+  assert.match(xml, /中文 &amp; &lt;text&gt;.*<w:pageBreakBefore\/>.*First page/s);
+  assert.equal(engine.info().position, state);
+  assert.match(engine.extract(1), /中文 & <text>/);
+});
 
 test("inline backdrop clears every glyph in a mixed-baseline form row and keeps the table", () => {
   const engine = new PDFEngine();

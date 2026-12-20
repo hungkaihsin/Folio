@@ -156,15 +156,19 @@ test("existing text can be edited by double-clicking in read mode; validation ke
     });
   await expect(page.locator(".selectable-line")).toBeVisible();
   await page.locator(".selectable-line").dblclick();
-  await page.getByLabel("Replacement text").fill("Invalid\nline break");
-  await page.getByRole("button", { name: "Apply change" }).click();
-  await expect(page.getByRole("alert")).toContainText("one line");
-  await expect(page.getByLabel("Replacement text")).toHaveValue(
-    "Invalid\nline break",
-  );
+  const overflowing = "Long replacement ".repeat(20);
+  await page.getByLabel("Replacement text").fill(overflowing);
+  await expect(page.getByRole("alert")).toContainText("exceeds the page width");
+  await expect(page.getByLabel("Replacement text")).toHaveValue(overflowing);
   await page.getByLabel("Replacement text").fill("New content");
+  await page.getByLabel("Replacement text").press("End");
+  await page.getByLabel("Replacement text").press("Enter");
+  await page.keyboard.insertText("Second line");
   await page.getByRole("button", { name: "Apply change" }).click();
-  await expect(page.locator(".selectable-line")).toHaveText("New content");
+  await expect(page.locator(".selectable-line")).toHaveText([
+    "New content",
+    "Second line",
+  ]);
 });
 test("export dialog supports a page range, PNG ZIP, JPEG and plain text", async ({
   page,
@@ -203,4 +207,71 @@ test("export dialog supports a page range, PNG ZIP, JPEG and plain text", async 
             : /\.pdf$/,
     );
   }
+});
+
+test("original PDF text can be dragged, extended, and exported to Word", async ({
+  page,
+}) => {
+  const d = new m.PDFDocument();
+  d.insertPage(
+    -1,
+    d.addPage(
+      [0, 0, 595, 842],
+      0,
+      { Font: { F: d.addSimpleFont(new m.Font("Helvetica")) } },
+      "BT /F 16 Tf 50 740 Td (Source & label) Tj ET",
+    ),
+  );
+  const buffer = d.saveToBuffer("");
+  const source = Buffer.from(buffer.asUint8Array());
+  buffer.destroy();
+  d.destroy();
+  await page.goto("/");
+  await page.locator("input[type=file]").first().setInputFiles({
+    name: "Editable label.pdf",
+    mimeType: "application/pdf",
+    buffer: source,
+  });
+  await page
+    .getByRole("button", { name: "Select / move", exact: true })
+    .click();
+  const label = page.getByRole("button", {
+    name: "Select text: Source & label",
+  });
+  await expect(label).toBeVisible();
+  const before = (await label.boundingBox())!;
+  await label.hover();
+  await page.mouse.down();
+  await page.mouse.move(
+    before.x + before.width / 2 + 80,
+    before.y + before.height / 2 + 44,
+    { steps: 6 },
+  );
+  await page.mouse.up();
+  await expect
+    .poll(async () => (await label.boundingBox())?.x)
+    .toBeGreaterThan(before.x + 65);
+
+  await label.dblclick();
+  const input = page.getByLabel("Replacement text");
+  await expect(input).toHaveValue("Source & label");
+  await input.press("ArrowRight");
+  await input.press("Enter");
+  await page.keyboard.insertText("Added below");
+  await expect(input).toHaveValue("Source & label\nAdded below");
+  await page.getByRole("button", { name: "Apply change" }).click();
+  await expect(input).toHaveCount(0);
+  await page.getByRole("button", { name: "Export", exact: true }).click();
+  await page.getByLabel("Export format").selectOption("docx");
+  const download = page.waitForEvent("download");
+  await page
+    .getByRole("dialog")
+    .getByRole("button", { name: "Export", exact: true })
+    .click();
+  const file = await download;
+  expect(file.suggestedFilename()).toBe("Editable label.docx");
+  const bytes = fs.readFileSync((await file.path())!);
+  expect(bytes.subarray(0, 4)).toEqual(Buffer.from([80, 75, 3, 4]));
+  expect(bytes.toString("utf8")).toContain("Source &amp; label");
+  expect(bytes.toString("utf8")).toContain("Added below");
 });

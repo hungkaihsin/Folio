@@ -98,9 +98,9 @@ const tools: {
 ];
 const hints: Record<Tool, string> = {
   select:
-    "Click an added object to select it. Drag to move, use the corner to resize, or double-click text to edit.",
+    "Drag to move existing text or an added object. Double-click text to edit it.",
   read: "Select text to copy. Double-click a line to edit it.",
-  edit: "Click a text line to replace it. Font coverage and size are previewed before applying.",
+  edit: "Click text to edit it on the page. Press Enter to add a line.",
   text: "Click the page to place new text.",
   highlight:
     "Drag to select text, just as in Read mode. Release to highlight the selected characters.",
@@ -557,7 +557,7 @@ function App() {
         setTab("comments");
       } else if (
         d.focusObjectId &&
-        [
+        ([
           "text",
           "image",
           "highlight",
@@ -565,7 +565,7 @@ function App() {
           "ink",
           "note",
           "objectPaste",
-        ].includes(e.kind)
+        ].includes(e.kind) || (e.kind === "replace" && e.offset))
       ) {
         setSelectedId(d.focusObjectId);
         setTool("select");
@@ -1672,6 +1672,7 @@ function App() {
                     {!inline && ready && tool === "select" && (
                       <ObjectLayer
                         objects={view.objects}
+                        lines={view.lines}
                         selected={selectedId}
                         scale={scale}
                         width={view.width}
@@ -1684,6 +1685,17 @@ function App() {
                           void edit({ kind: "objectTransform", page, id, rect })
                         }
                         onEdit={editObject}
+                        onEditLine={editLine}
+                        onMoveLine={(line, offset) =>
+                          void edit({
+                            kind: "replace",
+                            page,
+                            line: line.id,
+                            text: line.text.trimEnd(),
+                            offset,
+                            allowSubstitution: false,
+                          })
+                        }
                       />
                     )}
                     {inline && (
@@ -1897,7 +1909,7 @@ function App() {
                       <div className="notice">
                         <p>
                           {tr(
-                            "Choose an added image or text box to edit its properties.",
+                            "Drag existing text or an added object to move it.",
                           )}
                         </p>
                       </div>

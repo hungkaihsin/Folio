@@ -127,7 +127,7 @@ try {
   );
   await page.mouse.up();
   await page.locator(".loading").waitFor({ state: "hidden" });
-  for (const format of ["png", "jpeg", "txt", "pdf"]) {
+  for (const format of ["png", "jpeg", "txt", "docx", "pdf"]) {
     const output = path.join(
       tmp,
       "native-export." + ({ jpeg: "jpg" }[format] || format),
@@ -153,6 +153,10 @@ try {
       assert.deepEqual([...data.subarray(0, 2)], [255, 216]);
     if (format === "txt")
       assert.match(data.toString("utf8"), /Desktop editing works/);
+    if (format === "docx") {
+      assert.deepEqual([...data.subarray(0, 4)], [80, 75, 3, 4]);
+      assert.match(data.toString("utf8"), /<w:t xml:space="preserve">Desktop editing works\.<\/w:t>/);
+    }
     if (format === "pdf") {
       const doc = mupdf.Document.openDocument(
         new Uint8Array(data),

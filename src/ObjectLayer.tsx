@@ -1,13 +1,17 @@
 import React, { useState, useRef } from "react";
-import type { PageObject, Rect, Point } from "./types";
+import type { PageObject, Rect, Point, TextLine } from "./types";
 import { tr } from "./i18n";
 import {
   Copy,
   ArrowClockwise,
   ArrowCounterClockwise,
 } from "@phosphor-icons/react";
+
+type MoveTarget = PageObject & { original?: TextLine };
+
 export function ObjectLayer({
   objects,
+  lines,
   selected,
   scale,
   width,
@@ -15,8 +19,11 @@ export function ObjectLayer({
   onSelect,
   onTransform,
   onEdit,
+  onMoveLine,
+  onEditLine,
 }: {
   objects: PageObject[];
+  lines: TextLine[];
   selected: string | null;
   scale: number;
   width: number;
@@ -24,10 +31,12 @@ export function ObjectLayer({
   onSelect: (id: string) => void;
   onTransform: (id: string, rect: Rect) => void;
   onEdit: (object: PageObject) => void;
+  onMoveLine: (line: TextLine, offset: Point) => void;
+  onEditLine: (line: TextLine) => void;
 }) {
   const root = useRef<HTMLDivElement>(null),
     gesture = useRef<{
-      object: PageObject;
+      object: MoveTarget;
       start: Point;
       resize: boolean;
       rect: Rect;
@@ -37,14 +46,18 @@ export function ObjectLayer({
     const r = root.current!.getBoundingClientRect();
     return [(e.clientX - r.left) / scale, (e.clientY - r.top) / scale];
   };
-  function down(e: React.PointerEvent, object: PageObject, resize = false) {
+  function down(
+    e: React.PointerEvent<HTMLButtonElement>,
+    object: MoveTarget,
+    resize = false,
+  ) {
     if (e.button !== 0) return;
     e.preventDefault();
     e.stopPropagation();
     onSelect(object.id);
     gesture.current = { object, start: point(e), resize, rect: object.rect };
     setPreview(object.rect);
-    root.current!.setPointerCapture(e.pointerId);
+    e.currentTarget.setPointerCapture(e.pointerId);
   }
   function move(e: React.PointerEvent) {
     const g = gesture.current;
@@ -77,10 +90,27 @@ export function ObjectLayer({
     e.stopPropagation();
     gesture.current = null;
     setPreview(null);
-    if (g.rect.some((v, i) => Math.abs(v - g.object.rect[i]) > 0.1))
-      onTransform(g.object.id, g.rect);
+    if (!g.rect.some((v, i) => Math.abs(v - g.object.rect[i]) > 0.1)) return;
+    if (g.object.original)
+      onMoveLine(g.object.original, [
+        g.rect[0] - g.object.rect[0],
+        g.rect[1] - g.object.rect[1],
+      ]);
+    else onTransform(g.object.id, g.rect);
   }
-  const active = objects.find((o) => o.id === selected),
+  const targets: MoveTarget[] = [
+    ...lines
+      .filter((line) => !line.objectId && line.horizontal && line.text.trim())
+      .map((line): MoveTarget => ({
+        id: `original-text:${line.id}`,
+        kind: "text",
+        rect: line.rect,
+        text: line.text,
+        original: line,
+      })),
+    ...objects,
+  ];
+  const active = targets.find((o) => o.id === selected),
     r = preview || active?.rect;
   return (
     <div
@@ -93,7 +123,7 @@ export function ObjectLayer({
         setPreview(null);
       }}
     >
-      {objects.map((object, i) => (
+      {targets.map((object, i) => (
         <button
           type="button"
           key={object.id}
@@ -109,11 +139,13 @@ export function ObjectLayer({
           onPointerDown={(e) => down(e, object)}
           onClick={(e) => {
             e.stopPropagation();
+            if (e.detail === 0 && object.original) onEditLine(object.original);
             onSelect(object.id);
           }}
           onDoubleClick={(e) => {
             e.stopPropagation();
-            onEdit(object);
+            if (object.original) onEditLine(object.original);
+            else onEdit(object);
           }}
         />
       ))}
@@ -128,12 +160,14 @@ export function ObjectLayer({
           }}
         >
           <span className="object-label">{tr(active.kind)}</span>
-          <button
-            className="object-resize"
-            aria-label={tr("Resize selected object")}
-            title={tr("Drag to resize")}
-            onPointerDown={(e) => down(e, active, true)}
-          />
+          {!active.original && (
+            <button
+              className="object-resize"
+              aria-label={tr("Resize selected object")}
+              title={tr("Drag to resize")}
+              onPointerDown={(e) => down(e, active, true)}
+            />
+          )}
         </div>
       )}
     </div>

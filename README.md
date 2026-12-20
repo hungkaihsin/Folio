@@ -1,4 +1,4 @@
-# Pageline 0.8.4
+# Pageline 0.8.5
 
 A local PDF editor for macOS and Windows, built with Electron, React, TypeScript, and MuPDF WebAssembly. Documents stay local, with no accounts, uploads, remote fonts, or PDF JavaScript execution. The optional update check contacts GitHub for release metadata only.
 
@@ -20,6 +20,12 @@ npm start
 On macOS, double-click `Launch Pageline.command` after installing dependencies. On Windows, use `Launch Pageline.bat`. The source launchers need Node.js; packaged desktop apps do not.
 
 Use **Open PDF** for your own file or **Explore with a sample document** to try real editing immediately.
+
+## What changed in 0.8.5
+
+- Use **Select / move** to drag existing horizontal PDF text. The moved text becomes an editable object and can be repositioned again.
+- **Edit text** accepts additional lines with Enter. Click outside or press Cmd/Ctrl+Enter to apply. Place added lines in available space or move the text first.
+- **Export → Word document (.docx)** writes editable text and page breaks for all, current, or selected pages. Complex columns may need reading-order adjustments in Word.
 
 ## What changed in 0.8.4
 
@@ -110,7 +116,7 @@ Use **Open PDF** for your own file or **Explore with a sample document** to try 
 
 - Read PDFs with selectable text, page thumbnails, page navigation, fit-to-width, and zoom.
 - Search text across the document and navigate matches.
-- **Edit text**: click an existing horizontal text line and type directly on the page, then press Enter or Apply change. The original line's text is removed from the PDF content; replacement text remains searchable after saving.
+- **Edit text**: click an existing horizontal text line and type directly on the page, then click outside or press Cmd/Ctrl+Enter to apply. Enter inserts a line. The original line's text is removed from the PDF content; replacement text remains searchable after saving.
 - **Add text**: click a position and type English or Chinese directly on the page, with side-panel size/color settings. Long text wraps inside the page; text that cannot fit vertically is rejected.
 - Add PNG/JPEG images, native character-aligned highlights, rectangles, freehand strokes, and comments. Select text in Read mode to copy it or highlight it, or drag in Highlight mode to mark it directly.
 - Inspect and remove highlights/drawings in **Markup** and written notes in **Comments**. These lists describe the current page.
@@ -124,9 +130,9 @@ Use **Open PDF** for your own file or **Explore with a sample document** to try 
 
 This is an initial practical editor, **not feature parity with Adobe Acrobat**.
 
-Existing text replacement is **line-based**, with no paragraph reflow. Folio reuses original/same-family embedded glyphs where available and substitutes only missing characters, with a preview. Serif text uses a serif fallback where possible. A subset font cannot supply every new character; import the full matching OTF/TTF/TTC font when needed. Matching cannot be guaranteed for every PDF. The desktop tries an installed matching font for missing characters. Importing a full matching font supplements the original subsets. The interface blocks missing-glyph substitution until explicitly allowed. Font size and baseline are retained by default; longer text may extend past the old line boundary and must be reviewed for nearby content. Enable **Fit to original line** to shrink to the old width (minimum 5 pt). Text beyond the page edge is rejected. Mixed font sizes, colors, tracking, and distinct styles within a line are still simplified to the first run's style. Arbitrary imported source lines must be horizontal to edit; rotate the page first if necessary. Folio-managed text boxes retain their own quarter-turn orientation during edits. Unusual encodings, vertical writing, ligatures and complex shaping require manual review.
+Existing text editing starts with a selected source line and can create a multiline text object. Existing paragraphs and page elements remain at their original positions. Folio reuses original/same-family embedded glyphs where available and substitutes only missing characters, with a preview. Serif text uses a serif fallback where possible. A subset font cannot supply every new character; import the full matching OTF/TTF/TTC font when needed. Matching cannot be guaranteed for every PDF. The desktop tries an installed matching font for missing characters. Importing a full matching font supplements the original subsets. The interface blocks missing-glyph substitution until explicitly allowed. Font size and baseline are retained by default; longer text may extend past the old line boundary and must be reviewed for nearby content. Enable **Fit to original line** to shrink to the old width (minimum 5 pt). Text beyond the page edge is rejected. Mixed font sizes, colors, tracking, and distinct styles within a line are still simplified to the first run's style. Arbitrary imported source lines must be horizontal to edit; rotate the page first if necessary. Folio-managed text boxes retain their own quarter-turn orientation during edits. Unusual encodings, vertical writing, ligatures and complex shaping require manual review.
 
-Scanned image text needs OCR, which is not implemented. Add text can place content on scanned pages. Advanced OCR, certificate signatures, Word/Excel conversion, paragraph reflow, image-object editing, full editing of arbitrary imported graphics, and PDF/A validation are not included. No redaction tool is offered; text replacement uses targeted text removal internally, and is not a general privacy sanitization workflow.
+Scanned image text needs OCR, which is not implemented. Add text can place content on scanned pages. Word export includes selectable text and page breaks. Images and table geometry are omitted. Advanced OCR, certificate signatures, Excel conversion, paragraph reflow, image-object editing, full editing of arbitrary imported graphics, and PDF/A validation are not included. No redaction tool is offered; text replacement uses targeted text removal internally, and is not a general privacy sanitization workflow.
 
 Saving creates a normal PDF and does not preserve validity of existing cryptographic signatures. Some unusual documents, XFA forms, and encrypted documents may not be supported. Duplicating or merging pages with interactive form widgets is currently rejected to avoid losing their field relationships. Native comments and markup annotations on ordinary pages are copied; cross-page comment reply relationships are not copied. Editing very large or complex PDFs can consume significant memory. Native file selection/export is capped at 250 MB. Only the current page and visible thumbnails render; render resolution is capped at 18 megapixels.
 
@@ -136,7 +142,7 @@ Saving creates a normal PDF and does not preserve validity of existing cryptogra
 npm run package:mac           # Universal macOS DMG (Apple Silicon + Intel)
 npm run package:mac:app       # Apple Silicon app folder for development
 npm run package:win           # Windows x64 NSIS Setup.exe installer
-npm run package:win:zip       # Windows x64 app folder in release/v0.8.4/win-unpacked/
+npm run package:win:zip       # Windows x64 app folder in release/v0.8.5/win-unpacked/
 ```
 
 The universal Mac installer contains both arm64 and x86_64. Native verification on this host covers Apple Silicon; Intel execution remains untested. Windows ARM64 is not included.

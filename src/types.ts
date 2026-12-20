@@ -68,6 +68,7 @@ export type Edit =
       allowSubstitution?: boolean;
       fitOriginal?: boolean;
       color?: RGB;
+      offset?: Point;
     }
   | {
       kind: "text";
@@ -143,7 +144,7 @@ export type ClipboardContent =
   | { kind: "text"; text: string }
   | { kind: "image"; bytes: Uint8Array }
   | { kind: "object"; bytes: Uint8Array; text?: string; png?: Uint8Array };
-export type ExportFormat = "pdf" | "png" | "jpeg" | "txt";
+export type ExportFormat = "pdf" | "png" | "jpeg" | "txt" | "docx";
 export type ExportOptions = {
   format: ExportFormat;
   pages: number[];
@@ -186,6 +187,7 @@ export interface FontReport {
   width?: number;
   availableWidth?: number;
   overflow?: boolean;
+  layoutError?: string;
   browserFonts?: { id: string; name: string; bytes?: Uint8Array }[];
 }
 export type FontQuery = {

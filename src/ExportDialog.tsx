@@ -85,6 +85,7 @@ export function ExportDialog({
             <option value="pdf">{tr("PDF document")}</option>
             <option value="png">{tr("PNG images")}</option>
             <option value="jpeg">{tr("JPEG images")}</option>
+            <option value="docx">{tr("Word document (.docx)")}</option>
             <option value="txt">{tr("Plain text (.txt)")}</option>
           </select>
         </label>
@@ -133,9 +134,11 @@ export function ExportDialog({
             {tr(
               format === "txt"
                 ? "Exports selectable text. Scanned image text needs OCR."
-                : format === "pdf"
-                  ? "PDF keeps text and graphics editable in Pageline. Exporting all pages also saves your edits."
-                  : "Multiple images are saved together in a ZIP file. Images include your edits and annotations.",
+                : format === "docx"
+                  ? "Exports selectable text as editable Word paragraphs. Images, table layout, and scanned text are omitted."
+                  : format === "pdf"
+                    ? "PDF keeps text and graphics editable in Pageline. Exporting all pages also saves your edits."
+                    : "Multiple images are saved together in a ZIP file. Images include your edits and annotations.",
             )}
           </p>
         </div>

@@ -191,6 +191,7 @@ async function saveFile(
     png: "PNG image",
     jpg: "JPEG image",
     txt: "Text document",
+    docx: "Word document",
     zip: "ZIP archive",
   };
   if (
@@ -209,7 +210,7 @@ async function saveFile(
               .equals(Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]))
           : extension === "jpg"
             ? buf[0] === 255 && buf[1] === 216
-            : extension === "zip"
+            : extension === "zip" || extension === "docx"
               ? buf.subarray(0, 4).equals(Buffer.from([80, 75, 3, 4]))
               : true;
   if (!validType) throw new Error("Invalid export data.");

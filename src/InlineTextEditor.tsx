@@ -5,6 +5,7 @@ import { FontFeedback } from "./FontFeedback";
 import { engine } from "./client";
 import { tr } from "./i18n";
 import type { FontReport, PageObject, Point, TextLine } from "./types";
+import { textLineSpacing } from "./textLayout";
 
 const loadedFonts = new Map<string, FontFace>();
 export function clearEditingFonts() {
@@ -163,22 +164,23 @@ export function InlineTextEditor({
         : pageWidth - origin[0] - 8,
     ),
   );
-  const multiline = draft.kind !== "replace";
-  const lineHeight = effectiveSize * 1.35;
+  const wraps = draft.kind !== "replace";
+  const minimumSize = draft.kind === "text" ? 6 : 5;
+  const lineHeight = effectiveSize * textLineSpacing;
   const top =
     origin[1] -
     (lineHeight - preview.ascent - preview.descent) / 2 -
     preview.ascent;
   const rows = Math.max(
     draft.text.split("\n").length,
-    Math.ceil((draft.text.length * effectiveSize) / width),
+    wraps ? Math.ceil((draft.text.length * effectiveSize) / width) : 1,
     1,
   );
   const height = Math.max(
     lineHeight,
     Math.min(
       rotation ? Math.max(pageWidth, pageHeight) - 16 : pageHeight - top - 8,
-      (multiline ? rows + 1 : 1) * lineHeight,
+      (wraps ? rows + 1 : rows) * lineHeight,
     ),
   );
   useEffect(() => {
@@ -271,7 +273,7 @@ export function InlineTextEditor({
     !pickingStyle &&
     !backdropError &&
     Number.isFinite(size) &&
-    size >= (multiline ? 6 : 5) &&
+    size >= minimumSize &&
     size <= 120 &&
     (draft.kind !== "text" || !!draft.text.trim());
   return (
@@ -298,7 +300,7 @@ export function InlineTextEditor({
           )}
           aria-describedby="inline-help"
           spellCheck={false}
-          wrap={multiline ? "soft" : "off"}
+          wrap={wraps ? "soft" : "off"}
           data-font-ready={fontsReady}
           value={draft.text}
           style={{
@@ -311,7 +313,7 @@ export function InlineTextEditor({
             fontFamily: preview.family,
             transformOrigin: `0 ${(origin[1] - top) * scale}px`,
             transform: rotation ? `rotate(${rotation}deg)` : undefined,
-            whiteSpace: multiline ? "pre-wrap" : "pre",
+            whiteSpace: wraps ? "pre-wrap" : "pre",
             color,
             opacity:
               fontsReady && (draft.kind === "text" || !!backdrop) ? 1 : 0,
@@ -333,7 +335,7 @@ export function InlineTextEditor({
               onCancel();
             } else if (
               e.key === "Enter" &&
-              (!multiline || e.ctrlKey || e.metaKey)
+              (e.ctrlKey || e.metaKey)
             ) {
               e.preventDefault();
               e.stopPropagation();
@@ -349,9 +351,7 @@ export function InlineTextEditor({
             <h2>{tr(draft.kind === "text" ? "Add text" : "Edit text")}</h2>
             <p id="inline-help" className="inspector-copy">
               {tr(
-                multiline
-                  ? "Type on the page. Click outside or press Cmd/Ctrl+Enter to apply. Escape cancels."
-                  : "Type on the page. Click outside or press Enter to apply. Escape cancels.",
+                "Press Enter for a new line. Click outside or press Cmd/Ctrl+Enter to apply. Escape cancels.",
               )}
             </p>
             {(draft.line || draft.object?.sourceFont) && (
@@ -418,7 +418,7 @@ export function InlineTextEditor({
                 <input
                   type="number"
                   aria-label={tr("Text size")}
-                  min={multiline ? 6 : 5}
+                  min={minimumSize}
                   max={120}
                   step={0.5}
                   value={size}
@@ -493,7 +493,7 @@ export function InlineTextEditor({
             )}
             <p className="input-hint">
               {tr(
-                "Existing PDF text is edited one line at a time. Paragraph reflow is not available yet.",
+                "Place extra lines in available space on the page.",
               )}
             </p>
           </div>,

@@ -174,7 +174,7 @@ test("screenshot passage uses real embedded browser glyphs while typing and PMin
   });
   expect((await input.boundingBox())!.width).toBeLessThan(420);
   await page.screenshot({ path: "work/inline-audit/on-page-editor.png" });
-  await input.press("Enter");
+  await input.press("Control+Enter");
   await expect(input).toHaveCount(0);
   const wait = page.waitForEvent("download");
   await page.getByRole("button", { name: "Save copy", exact: true }).click();

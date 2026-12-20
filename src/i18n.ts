@@ -91,14 +91,16 @@ const zh: Record<string, string> = {
     "直接在頁面輸入。Enter 套用；Esc 取消。",
   "Type directly on the page. Cmd/Ctrl+Enter applies; Escape cancels.":
     "直接在頁面輸入。Cmd/Ctrl+Enter 套用；Esc 取消。",
-  "Existing PDF text is edited one line at a time. Paragraph reflow is not available yet.":
-    "原始 PDF 文字目前逐行編輯，尚不支援整段文字重排。",
+  "Place extra lines in available space on the page.":
+    "請將新增的文字行放在頁面留白處。",
   "This font cannot be previewed exactly while typing. Apply to see the PDF rendering.":
     "此字型無法在輸入時精確預覽。套用後可查看 PDF 實際效果。",
   "Type on the page. Click outside or press Cmd/Ctrl+Enter to apply. Escape cancels.":
     "直接在頁面輸入。點擊編輯框外或按 Cmd/Ctrl+Enter 套用，按 Esc 取消。",
   "Type on the page. Click outside or press Enter to apply. Escape cancels.":
     "直接在頁面輸入。點擊編輯框外或按 Enter 套用，按 Esc 取消。",
+  "Press Enter for a new line. Click outside or press Cmd/Ctrl+Enter to apply. Escape cancels.":
+    "按 Enter 換行。點擊編輯框外或按 Cmd/Ctrl+Enter 套用，按 Esc 取消。",
   "Apply or cancel the current text edit before using another tool.":
     "請先套用或取消目前的文字編輯，再使用其他工具。",
   "Choose a text size from 5 to 120 pt.": "請選擇 5 至 120 pt 的文字大小。",
@@ -120,6 +122,15 @@ const zh: Record<string, string> = {
     "替換文字超出頁面寬度。請縮短內容或啟用符合原始行寬。",
   "This PDF line could not be replaced without affecting nearby text.":
     "無法安全替換這一行，因為可能影響鄰近文字。",
+  "Keep the replacement text inside the page.":
+    "請將替換後的文字放在頁面範圍內。",
+  "The added lines overlap existing text. Move the text to a clear area first.":
+    "新增的文字行與現有文字重疊。請先將文字移到留白處。",
+  "Word document (.docx)": "Word 文件（.docx）",
+  "Exports selectable text as editable Word paragraphs. Images, table layout, and scanned text are omitted.":
+    "將可選取的文字匯出為可編輯的 Word 段落。圖片、表格版面和掃描文字不會匯出。",
+  "The selected pages have no selectable text to export to Word.":
+    "所選頁面沒有可匯出至 Word 的文字。",
   "Loading font": "正在載入字型",
   "Resize text proportionally to avoid distorting its font. Change the text size or wrapping width instead.":
     "請等比例調整文字大小，避免字型變形。也可改用字體大小或文字框寬度調整。",
@@ -240,8 +251,8 @@ const zh: Record<string, string> = {
   "Select, move, and refine.": "選取、移動，細緻調整。",
   "Select text to copy. Double-click a line to edit it.":
     "選取文字即可複製。按兩下文字行即可編輯。",
-  "Click a text line to replace it. Font coverage and size are previewed before applying.":
-    "點選文字行以替換內容。套用前會預覽字型支援與文字大小。",
+  "Click text to edit it on the page. Press Enter to add a line.":
+    "點選文字即可在頁面上編輯。按 Enter 新增一行。",
   "Click the page to place new text.": "點選頁面以放置新文字。",
   "Drag across a line or area to highlight it.": "拖曳文字行或區域以標記重點。",
   "Draw directly on the page. Each stroke can be undone.":
@@ -379,8 +390,10 @@ const zh: Record<string, string> = {
     "請先縮小物件，再旋轉以符合頁面。",
   "Paste farther from the page edge.": "請貼在距離頁面邊緣較遠的位置。",
   pageline: "pageline",
-  "Choose an added image or text box to edit its properties.":
-    "選取新增的圖片或文字框，以調整其屬性。",
+  "Drag existing text or an added object to move it.":
+    "拖曳原始文字或新增的物件即可移動。",
+  "Drag to move existing text or an added object. Double-click text to edit it.":
+    "拖曳原始文字或新增的物件即可移動。按兩下文字即可編輯。",
   "Print PDF": "列印 PDF",
   "Close print": "關閉列印",
   Layout: "版面",

@@ -1,7 +1,7 @@
-# Pageline 0.8.4
+# Pageline 0.8.5
 
-- Fixed duplicate text appearing when you return to a PDF form row after editing other rows on the same page.
-- The inline preview and saved PDF clear the original characters at their actual positions, including rows with mixed text sizes. If Pageline cannot clear the line safely, it leaves the page intact.
-- Digits and spaces in edited rows stay searchable and copyable when the PDF uses multiple font resources with the same name.
+- Drag existing horizontal PDF text with **Select / move**. Previously added text boxes and images can be moved using the same tool.
+- Press Enter during **Edit text** to add a line. Click outside or press Cmd/Ctrl+Enter to apply. Added lines on original text are checked for overlap with nearby text.
+- Export selected PDF pages to an editable **Word document (.docx)**. The file includes selectable text and page breaks. Images, table geometry, and scanned text are omitted.
 
-The Windows installer remains unsigned. The macOS app remains unnotarized.
+The Windows installer is unsigned. The macOS app is unnotarized.

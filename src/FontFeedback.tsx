@@ -30,6 +30,7 @@ export function FontFeedback({
             onState(
               (!allowSubstitution && result.substitutedCharacters.length > 0) ||
                 !!result.overflow ||
+                !!result.layoutError ||
                 (result.size !== undefined && result.size < 5),
             );
           }
@@ -105,6 +106,7 @@ export function FontFeedback({
               )}
             </p>
           )}
+          {report.layoutError && <p role="alert">{tr(report.layoutError)}</p>}
           {report.size !== undefined && report.size < 5 && (
             <p role="alert">
               {tr(

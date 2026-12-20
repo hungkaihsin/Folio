@@ -2,6 +2,7 @@ import * as m from "mupdf";
 import { browserFont } from "./browserFont";
 import { fontNames, unicodeGlyphs } from "./fontNames";
 import type { FontReport } from "./types";
+import { textLineSpacing } from "./textLayout";
 export const familyName = (name: string) =>
   name.replace(/^(?:[A-Z]{6}\+)+/, "");
 export const fontKey = (name: string) =>
@@ -627,7 +628,7 @@ export class FontLibrary {
           pairs.set(glyph.char, glyph.gid);
           object.showGlyph(
             glyph.face.font,
-            [size, 0, 0, -size, cursor, y + lineIndex * size * 1.35],
+            [size, 0, 0, -size, cursor, y + lineIndex * size * textLineSpacing],
             glyph.gid,
             glyph.char.codePointAt(0)!,
           );

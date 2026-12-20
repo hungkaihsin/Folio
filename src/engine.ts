@@ -1,5 +1,7 @@
 import * as m from "mupdf";
 import { zip } from "./zip";
+import { exportWord, wordMime } from "./wordExport";
+import { replacementLayout, textLineSpacing } from "./textLayout";
 import { FontLibrary, type DrawnFonts, type TextPlan } from "./fonts";
 import type {
   DocumentInfo,
@@ -440,6 +442,14 @@ export class PDFEngine {
         snapshot.destroy();
       }
     }
+    if (options.format === "docx") {
+      return {
+        name: base + ".docx",
+        extension: "docx",
+        mime: wordMime,
+        bytes: exportWord(pages.map((i) => this.extractForWord(i))),
+      };
+    }
     if (options.format === "txt") {
       const text = pages.map((i) => this.extract(i)).join("\n\f\n");
       return {
@@ -575,6 +585,40 @@ export class PDFEngine {
       p.destroy();
     }
   }
+  private extractForWord(index: number) {
+    const page = this.page(index);
+    const text = page.toStructuredText("");
+    const blocks: { bounds: Rect; lines: string[] }[] = [];
+    let block: (typeof blocks)[number];
+    let line = "";
+    try {
+      text.walk({
+        beginTextBlock: (bounds) => {
+          block = { bounds, lines: [] };
+          blocks.push(block);
+        },
+        beginLine: () => {
+          line = "";
+        },
+        onChar: (char) => {
+          line += char;
+        },
+        endLine: () => {
+          block.lines.push(line.trimEnd());
+        },
+      });
+      // Edited PDF overlays are appended to the content stream. Word should
+      // follow the visible order of text blocks on ordinary pages.
+      return blocks
+        .sort((a, b) => a.bounds[1] - b.bounds[1] || a.bounds[0] - b.bounds[0])
+        .map((item) => item.lines.join("\n").trim())
+        .filter(Boolean)
+        .join("\n\n");
+    } finally {
+      text.destroy();
+      page.destroy();
+    }
+  }
   search(query: string) {
     if (!query.trim()) return [];
     const d = this.current();
@@ -646,24 +690,21 @@ export class PDFEngine {
         object?.data.sourceFont ||
         (matching ? data.fonts[matching.id] : undefined) ||
         (line ? data.fonts[line.id] : undefined);
+      const text = query.text.replace(/\r\n?/g, "\n");
       const plan = this.fontLibrary.plan(
-        query.text,
+        text,
         original,
         query.font || "original",
         object?.data.actualFonts,
       );
       const size = query.size || line?.size || object?.data.size || 14;
-      const available = line
-        ? query.fitOriginal
-          ? line.rect[2] - line.rect[0]
-          : p.getBounds()[2] - line.origin[0] - 8
-        : object?.data.wrapWidth || p.getBounds()[2] - 8;
-      const rawWidth = plan.width(query.text.split("\n")[0], size),
-        effective =
-          line && query.fitOriginal && rawWidth > available
-            ? (size * available) / rawWidth
-            : size;
-      const width = plan.width(query.text.split("\n")[0], effective);
+      const rows = text.split("\n");
+      const bounds = p.getBounds();
+      const layout = line
+        ? replacementLayout(
+            line, data.lines, bounds, rows, plan, size, !!query.fitOriginal,
+          )
+        : undefined;
       return {
         ...plan.report,
         ...(query.browserFonts
@@ -674,10 +715,12 @@ export class PDFEngine {
               ),
             }
           : {}),
-        size: effective,
-        width,
-        availableWidth: available,
-        overflow: !!line && width > available + 0.1 && !query.fitOriginal,
+        size: layout?.size ?? size,
+        width: layout?.width ??
+          rows.reduce((width, row) => Math.max(width, plan.width(row, size)), 0),
+        availableWidth: layout?.available ?? (object?.data.wrapWidth || bounds[2] - 8),
+        overflow: layout?.overflow,
+        layoutError: layout?.error,
       };
     } finally {
       p.destroy();
@@ -918,7 +961,7 @@ export class PDFEngine {
       );
     if (
       !Number.isFinite(values.size) ||
-      values.size < 6 ||
+      values.size < (values.id ? 5 : 6) ||
       values.size > 120 ||
       available < values.size
     )
@@ -952,7 +995,7 @@ export class PDFEngine {
     if (
       values.point[1] +
         values.size +
-        (wrapped.length - 1) * values.size * 1.35 >
+        (wrapped.length - 1) * values.size * textLineSpacing >
       bounds[3] - 8
     )
       throw new Error(
@@ -1153,12 +1196,10 @@ export class PDFEngine {
             throw new Error(
               "Rotate the page until this text is horizontal before editing.",
             );
-          if (e.text.includes("\n"))
-            throw new Error(
-              "Replace one line at a time. Use Add text for multiline text.",
-            );
+          const text = e.text.replace(/\r\n?/g, "\n");
+          const rows = text.split("\n");
           const plan = this.fontLibrary.plan(
-            e.text,
+            text,
             fonts[e.line],
             e.font || "original",
           );
@@ -1169,21 +1210,18 @@ export class PDFEngine {
             throw new Error(
               "Import the matching font or explicitly allow substitute characters.",
             );
-          let size = e.size || line.size;
+          const size = e.size ?? line.size;
           if (!Number.isFinite(size) || size < 5 || size > 120)
             throw new Error("Choose a text size from 5 to 120 pt.");
-          const width = plan.width(e.text, size),
-            available = e.fitOriginal
-              ? line.rect[2] - line.rect[0]
-              : p.getBounds()[2] - line.origin[0] - 8;
-          if (width > available && width > 0) {
-            if (e.fitOriginal) size *= available / width;
-            else
-              throw new Error(
-                "The replacement exceeds the page width. Shorten it or enable Fit to original line.",
-              );
-          }
-          if (size < 5)
+          const layout = replacementLayout(
+            line, lines, p.getBounds(), rows, plan, size, !!e.fitOriginal, e.offset,
+          );
+          if (layout.error) throw new Error(layout.error);
+          if (layout.overflow)
+            throw new Error(
+              "The replacement exceeds the page width. Shorten it or enable Fit to original line.",
+            );
+          if (layout.size < 5)
             throw new Error(
               "The replacement is too long for this line. Shorten it or use a smaller edit.",
             );
@@ -1206,7 +1244,7 @@ export class PDFEngine {
             );
             const at = candidates.findIndex((l) => l.id === line.id);
             const next = [...rows];
-            next[Math.max(0, at)] = e.text;
+            next[Math.max(0, at)] = text;
             this.updateText(
               p,
               managed.data.id,
@@ -1218,24 +1256,24 @@ export class PDFEngine {
             );
           } else {
             this.removeLine(d, p, line, glyphs);
-            if (e.text)
+            if (text.trim())
               this.drawText(
                 p,
-                e.text,
-                line.origin[0],
-                line.origin[1],
-                size,
+                text,
+                layout.origin[0],
+                layout.origin[1],
+                layout.size,
                 e.color || line.color,
                 plan,
                 {
                   kind: "text",
-                  text: e.text,
-                  size,
+                  text,
+                  size: layout.size,
                   color: e.color || line.color,
                   font: "original",
-                  point: [line.origin[0], line.origin[1] - size],
-                  lines: [e.text],
-                  wrapWidth: Math.max(available, 12),
+                  point: [layout.origin[0], layout.origin[1] - layout.size],
+                  lines: rows,
+                  wrapWidth: Math.max(layout.available, 12),
                 },
               );
           }
